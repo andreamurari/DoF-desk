@@ -45,9 +45,9 @@ The model has no memory between calls: memory is data the app stores and puts ba
 
 A rationale says **why this player was chosen** (or sold, or renewed): the concrete reasons, tied to his numbers. It is not a description of the club's needs.
 
-> *We're signing X because the price is good and his wage demands are fairly low. And with his high short passing he can be a good deep-lying playmaker.*
+> *Compriamo X perché ha un buon prezzo e richieste di stipendio piuttosto basse. Inoltre, data la sua alta abilità nei passaggi corti, può essere un buon regista difensivo.*
 >
-> *We're selling Y because an offer we can't refuse came in, despite his excellent fit as a striker, given his very high finishing.*
+> *Vendiamo Y perché è arrivata un'offerta irrinunciabile, nonostante avesse un ottimo fit col ruolo di punta centrale, in quanto la sua finalizzazione era molto alta.*
 
 It applies to **signings** (transfer, free agent, loan, academy promotion), **sales** (including releases and loans out) and **renewals** (and letting a contract run out). None of them can be saved without a rationale: the DoF's answer must include it, and a decision entered by hand asks the manager to write it.
 
@@ -61,12 +61,12 @@ Structure (stored on the player and in the event log):
   - `resale` — sell-on value, future sale;
   - `offer` — for sales: the offer received compared with value and threshold;
   - `contract` — for renewals and expiries: age band, length, wage.
-- **against** — what was weighed and accepted anyway (the "despite"): for a sale, the fit or quality being lost; for a signing, a weak attribute, a high wage, a short contract.
-- **short** — one line, at most ~150 characters, built from the above (*"X: good price, low wage, high short passing → deep-lying playmaker"*; *"Y sold: offer we couldn't refuse, despite excellent fit as a striker (high finishing)"*).
+- **against** — what was weighed and accepted anyway (the "nonostante"): for a sale, the fit or quality being lost; for a signing, a weak attribute, a high wage, a short contract.
+- **short** — one line, at most ~150 characters, built from the above (*"X: buon prezzo, ingaggio basso, passaggio corto alto → regista difensivo"*; *"Y venduto: offerta irrinunciabile, nonostante ottimo fit da punta (finalizzazione alta)"*).
 
 How it is used:
 
-- **Every** DoF call includes the short rationale of every player in the squad, one line each next to the squad table, also when the decision is about someone else. A new decision is judged against why the others were chosen: a second defensive playmaker has to make sense next to "X: short passing alto → deep-lying playmaker"; after selling Y, the DoF knows which qualities (finishing) the squad has lost and must replace.
+- **Every** DoF call includes the short rationale of every player in the squad, one line each next to the squad table, also when the decision is about someone else. A new decision is judged against why the others were chosen: a second defensive playmaker has to make sense next to "X: passaggio corto alto → regista difensivo"; after selling Y, the DoF knows which qualities (finishing) the squad has lost and must replace.
 - When a decision concerns a player directly (sale, renewal, loan out, incoming offer, end of contract) the call includes his **full** rationale, and the DoF must say whether the original reasons still hold (e.g. the price was good, but has the fit held up?).
 - At window close the DoF reviews each squad rationale in one line (holds / changed / failed); changes are appended, the original is never overwritten.
 - Players who left keep their rationale and the rationale of the exit in the archive; the short forms of the last season's exits stay in the calls, so the DoF remembers what it sold and why.
@@ -89,7 +89,7 @@ A minimal page saves a document, reads it back and calls Claude. Run it yourself
 
 Share the page with the friend **by name** from the Share menu, not with a public link: the platform only identifies members of your organization or invited people. With a public link the identity test fails, and without identity there is no private space for the career.
 
-Page: `artifact/phase0-test.html` (the Italian page as published, titled "Tranmere DS · test di fattibilità").
+Page: `artifact/fase0-test.html` (published as "Tranmere DS · test di fattibilità").
 
 ## Phase 1 — Rules engine (pure JS, testable)
 

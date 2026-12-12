@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "source": "prompt/original-prompt.md (Italian original; English translation in prompt/original-prompt.en.md)",
+  "source": "prompt/prompt-originale.md",
   "tiers": {
     "fixed": "Code blocks it (severity error): budget, wage bill, wage cap, loans, foreigners per window, contract length by age, academy filter and promotion age, staff limits, squad size at window close.",
     "indicative": "Code flags it (severity warning) and the DoF decides; any warning it overrides must be justified in the decision's rationale ('against'): squad quotas, OVR cap, squad size during the window, youth sell-on.",
@@ -9,31 +9,14 @@
   "conventions": {
     "ageBands": "'under N' includes N and 'over N' includes N (e.g. under 21 = 21 or younger, over 28 = 28 or older). This is the only reading that leaves no gaps in the contract bands (under 23 / 24-29 / over 30) and matches the training-plan split (under 21 / 22 and up)."
   },
-  "divisionOrder": [
-    "league-two",
-    "league-one",
-    "championship",
-    "premier-league"
-  ],
+  "divisionOrder": ["league-two", "league-one", "championship", "premier-league"],
   "general": {
     "contracts": {
       "maxYearsByAge": [
-        {
-          "maxAge": 23,
-          "years": 5
-        },
-        {
-          "maxAge": 29,
-          "years": 3
-        },
-        {
-          "maxAge": 32,
-          "years": 2
-        },
-        {
-          "maxAge": null,
-          "years": 1
-        }
+        { "maxAge": 23, "years": 5 },
+        { "maxAge": 29, "years": 3 },
+        { "maxAge": 32, "years": 2 },
+        { "maxAge": null, "years": 1 }
       ]
     },
     "wageCap": {
@@ -56,183 +39,61 @@
     },
     "youthSale": {
       "maxAge": 21,
-      "sellOnPercent": {
-        "min": 10,
-        "max": 20
-      }
+      "sellOnPercent": { "min": 10, "max": 20 }
     },
-    "homeNations": [
-      "ENG",
-      "SCO",
-      "WAL",
-      "NIR",
-      "IRL"
-    ]
+    "homeNations": ["ENG", "SCO", "WAL", "NIR", "IRL"]
   },
   "academy": {
     "promotionMinAge": 17,
     "absoluteRejectMaxPotential": 95,
     "targetDivisionOffsetByAge": [
-      {
-        "minAge": 17,
-        "maxAge": null,
-        "offset": 0
-      },
-      {
-        "minAge": 15,
-        "maxAge": 16,
-        "offset": 1
-      },
-      {
-        "minAge": 14,
-        "maxAge": 14,
-        "offset": 2
-      }
+      { "minAge": 17, "maxAge": null, "offset": 0 },
+      { "minAge": 15, "maxAge": 16, "offset": 1 },
+      { "minAge": 14, "maxAge": 14, "offset": 2 }
     ]
   },
   "divisions": {
     "league-two": {
       "name": "League Two",
-      "ovr": {
-        "starters": [
-          58,
-          65
-        ],
-        "cap": 67,
-        "indicative": true
-      },
+      "ovr": { "starters": [58, 65], "cap": 67, "indicative": true },
       "foreignersPerWindow": 1,
-      "loansIn": {
-        "allowed": true,
-        "minAge": 18,
-        "maxAge": 21,
-        "fromDivisions": [
-          "premier-league",
-          "championship"
-        ],
-        "note": "Players aged 18-21 from Premier League and Championship academies."
-      },
-      "origins": [
-        "League Two",
-        "League One (surplus and reserves)",
-        "Scottish Championship",
-        "Scottish League One",
-        "League of Ireland",
-        "Welsh league"
-      ],
-      "marketNote": "Mostly free agents, loans and small transfers.",
+      "loansIn": { "allowed": true, "minAge": 18, "maxAge": 21, "fromDivisions": ["premier-league", "championship"], "note": "Giovani 18-21 anni dalle Academy di Premier League e Championship." },
+      "origins": ["League Two", "League One (esuberi e riserve)", "Scottish Championship", "Scottish League One", "campionato irlandese", "campionato gallese"],
+      "marketNote": "Mercato basato soprattutto su svincolati, prestiti e piccoli trasferimenti.",
       "academyTarget": 78,
-      "scouts": {
-        "max": 1,
-        "maxStars": 1
-      },
+      "scouts": { "max": 1, "maxStars": 1 },
       "coachesMaxStars": 2
     },
     "league-one": {
       "name": "League One",
-      "ovr": {
-        "starters": [
-          65,
-          70
-        ],
-        "cap": 72,
-        "indicative": true
-      },
+      "ovr": { "starters": [65, 70], "cap": 72, "indicative": true },
       "foreignersPerWindow": 2,
-      "loansIn": {
-        "allowed": true,
-        "minAge": null,
-        "maxAge": 23,
-        "fromDivisions": [
-          "premier-league",
-          "championship"
-        ],
-        "note": "Under 21s from Premier League and Championship academies, plus first-team surplus up to 23 from the Championship."
-      },
-      "origins": [
-        "League One",
-        "League Two (the best)",
-        "Championship (surplus)",
-        "Scottish Premiership (mid-to-bottom table)",
-        "Ireland",
-        "Eerste Divisie (Netherlands)",
-        "Challenger Pro League (Belgium)",
-        "Scandinavian leagues"
-      ],
+      "loansIn": { "allowed": true, "minAge": null, "maxAge": 23, "fromDivisions": ["premier-league", "championship"], "note": "Under 21 dalle Academy di Premier e Championship, più esuberi di prima squadra fino a 23 anni dalla Championship." },
+      "origins": ["League One", "League Two (i migliori)", "Championship (esuberi)", "Scottish Premiership (metà-bassa classifica)", "Irlanda", "Eerste Divisie", "Challenger Pro League (Belgio)", "campionati scandinavi"],
       "academyTarget": 82,
-      "scouts": {
-        "max": 2,
-        "maxStars": 2
-      },
+      "scouts": { "max": 2, "maxStars": 2 },
       "coachesMaxStars": 3
     },
     "championship": {
       "name": "Championship",
-      "ovr": {
-        "starters": [
-          70,
-          76
-        ],
-        "cap": 78,
-        "indicative": true
-      },
+      "ovr": { "starters": [70, 76], "cap": 78, "indicative": true },
       "foreignersPerWindow": 3,
-      "loansIn": {
-        "allowed": true,
-        "minAge": null,
-        "maxAge": 23,
-        "fromDivisions": [
-          "premier-league"
-        ],
-        "note": "Premier League youngsters and reserves up to 23."
-      },
-      "origins": [
-        "Championship",
-        "League One (the best)",
-        "Premier League (surplus)",
-        "Scottish Premiership",
-        "Eredivisie",
-        "Belgium",
-        "Austria",
-        "Switzerland",
-        "Denmark",
-        "MLS",
-        "second tiers of the top 5 European leagues"
-      ],
-      "judgmentNotes": [
-        "No \"luxury pensioners\" (over 32) on Premier League wages."
-      ],
+      "loansIn": { "allowed": true, "minAge": null, "maxAge": 23, "fromDivisions": ["premier-league"], "note": "Giovani e riserve di Premier League fino a 23 anni." },
+      "origins": ["Championship", "League One (i migliori)", "Premier League (esuberi)", "Scottish Premiership", "Eredivisie", "Belgio", "Austria", "Svizzera", "Danimarca", "MLS", "seconde serie dei top 5 campionati europei"],
+      "judgmentNotes": ["Niente pensionati di lusso (over 32) con ingaggi da Premier."],
       "academyTarget": 86,
-      "scouts": {
-        "max": 3,
-        "maxStars": 4
-      },
+      "scouts": { "max": 3, "maxStars": 4 },
       "coachesMaxStars": 4
     },
     "premier-league": {
       "name": "Premier League",
-      "ovr": {
-        "starters": [
-          76,
-          null
-        ],
-        "cap": null,
-        "indicative": true
-      },
+      "ovr": { "starters": [76, null], "cap": null, "indicative": true },
       "foreignersPerWindow": null,
-      "loansIn": {
-        "allowed": false,
-        "note": "Loans go out: our young players develop in the lower divisions."
-      },
+      "loansIn": { "allowed": false, "note": "I prestiti si fanno in uscita: i nostri giovani vanno a crescere nelle serie inferiori." },
       "origins": [],
-      "judgmentNotes": [
-        "Gradual growth: in the first season no world-class players, only players from mid-table European clubs."
-      ],
+      "judgmentNotes": ["Crescita graduale: nella prima stagione niente top player di livello mondiale, solo giocatori da club di metà classifica europea."],
       "academyTarget": null,
-      "scouts": {
-        "max": 3,
-        "maxStars": 5
-      },
+      "scouts": { "max": 3, "maxStars": 5 },
       "coachesMaxStars": null
     }
   }

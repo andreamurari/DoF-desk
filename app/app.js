@@ -1,66 +1,59 @@
-// DoF Desk — group career, squad with key attributes and rationales, dashboard, CSV import.
+// DoF Desk — phase 2: group career, squad with key attributes and rationales, dashboard.
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
-// Data saved by the first, Italian version (positions, attribute names, foot) is converted on read.
 import { createRules } from './rules/validators.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
-const money = (n) => (n == null || n === '' ? '–' : '£' + Math.round(n).toLocaleString('en-GB'));
-const fmtDate = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' });
+const money = (n) => (n == null || n === '' ? '–' : '£' + Math.round(n).toLocaleString('it-IT'));
+const fmtDate = (t) => new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' });
 const clean = (o) => JSON.parse(JSON.stringify(o));
 const sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
-const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-const POSITIONS = ['GK', 'CB', 'LB', 'RB', 'LWB', 'RWB', 'CDM', 'CM', 'CAM', 'LM', 'RM', 'LW', 'RW', 'ST', 'CF'];
+const POSITIONS = ['POR', 'DC', 'TS', 'TD', 'ES', 'ED', 'CDC', 'CC', 'COC', 'AS', 'AD', 'ATT'];
 const POS_ORDER = Object.fromEntries(POSITIONS.map((p, i) => [p, i]));
-// Italian codes (first version of the app, Italian FC). TS/TD were used as the 5-3-2 wing-backs.
-const IT_POS = { POR: 'GK', DC: 'CB', TS: 'LWB', TD: 'RWB', ATS: 'LWB', ATD: 'RWB', ES: 'LM', ED: 'RM', CDC: 'CDM', CC: 'CM', COC: 'CAM', AS: 'LW', AD: 'RW', ATT: 'ST', P: 'CF' };
-const ATTRS = ['Acceleration', 'Sprint Speed', 'Stamina', 'Strength', 'Jumping', 'Agility', 'Balance', 'Reactions', 'Heading Accuracy', 'Short Passing', 'Long Passing', 'Vision', 'Crossing', 'Dribbling', 'Ball Control', 'Finishing', 'Long Shots', 'Shot Power', 'Att. Position', 'Interceptions', 'Def. Awareness', 'Standing Tackle', 'Sliding Tackle', 'Aggression', 'Composure', 'GK Diving', 'GK Handling', 'GK Kicking', 'GK Positioning', 'GK Reflexes'];
-const ATTR_ALIASES = {
-  // Italian names (first version, Italian FC) and common English variants.
-  accelerazione: 'Acceleration', velocita: 'Sprint Speed', speed: 'Sprint Speed', pace: 'Sprint Speed', resistenza: 'Stamina', forza: 'Strength',
-  salto: 'Jumping', agilita: 'Agility', equilibrio: 'Balance', reattivita: 'Reactions', 'colpo di testa': 'Heading Accuracy', heading: 'Heading Accuracy',
-  'passaggio corto': 'Short Passing', 'passaggio lungo': 'Long Passing', visione: 'Vision', cross: 'Crossing', 'controllo palla': 'Ball Control',
-  finalizzazione: 'Finishing', 'tiro da lontano': 'Long Shots', 'potenza di tiro': 'Shot Power', 'posizione offensiva': 'Att. Position', positioning: 'Att. Position',
-  'attacking position': 'Att. Position', intercettazioni: 'Interceptions', marcatura: 'Def. Awareness', marking: 'Def. Awareness', 'defensive awareness': 'Def. Awareness',
-  'contrasto in piedi': 'Standing Tackle', 'contrasto in scivolata': 'Sliding Tackle', aggressivita: 'Aggression', freddezza: 'Composure',
-  tuffo: 'GK Diving', diving: 'GK Diving', presa: 'GK Handling', handling: 'GK Handling', rinvio: 'GK Kicking', kicking: 'GK Kicking',
-  piazzamento: 'GK Positioning', riflessi: 'GK Reflexes', reflexes: 'GK Reflexes',
-};
-const ATTR_BY_KEY = { ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])), ...ATTR_ALIASES };
+const EN_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'ES', RWB: 'ED', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
+const ATTRS = ['Accelerazione', 'Velocità', 'Resistenza', 'Forza', 'Salto', 'Agilità', 'Equilibrio', 'Reattività', 'Colpo di testa', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Cross', 'Dribbling', 'Controllo palla', 'Finalizzazione', 'Tiro da lontano', 'Potenza di tiro', 'Posizione offensiva', 'Intercettazioni', 'Marcatura', 'Contrasto in piedi', 'Contrasto in scivolata', 'Aggressività', 'Freddezza', 'Tuffo', 'Presa', 'Rinvio', 'Piazzamento', 'Riflessi'];
 const ROLE_ATTRS = {
-  GK: ['GK Reflexes', 'GK Diving', 'GK Handling', 'GK Positioning', 'GK Kicking'],
-  CB: ['Sprint Speed', 'Strength', 'Heading Accuracy', 'Short Passing', 'Def. Awareness', 'Standing Tackle'],
-  LB: ['Sprint Speed', 'Stamina', 'Standing Tackle', 'Crossing', 'Short Passing'],
-  RB: ['Sprint Speed', 'Stamina', 'Standing Tackle', 'Crossing', 'Short Passing'],
-  LWB: ['Stamina', 'Sprint Speed', 'Short Passing', 'Standing Tackle', 'Crossing'],
-  RWB: ['Acceleration', 'Sprint Speed', 'Stamina', 'Dribbling', 'Crossing'],
-  LM: ['Stamina', 'Sprint Speed', 'Crossing', 'Dribbling'],
-  RM: ['Stamina', 'Sprint Speed', 'Crossing', 'Dribbling'],
-  CDM: ['Interceptions', 'Short Passing', 'Long Passing', 'Vision', 'Def. Awareness'],
-  CM: ['Stamina', 'Short Passing', 'Strength', 'Standing Tackle', 'Att. Position'],
-  CAM: ['Vision', 'Short Passing', 'Dribbling', 'Long Shots', 'Ball Control'],
-  LW: ['Acceleration', 'Sprint Speed', 'Dribbling', 'Finishing', 'Crossing'],
-  RW: ['Acceleration', 'Sprint Speed', 'Dribbling', 'Finishing', 'Crossing'],
-  ST: ['Finishing', 'Sprint Speed', 'Acceleration', 'Heading Accuracy', 'Strength', 'Att. Position'],
-  CF: ['Finishing', 'Ball Control', 'Short Passing', 'Att. Position', 'Composure'],
+  POR: ['Riflessi', 'Tuffo', 'Presa', 'Piazzamento', 'Rinvio'],
+  DC: ['Velocità', 'Forza', 'Colpo di testa', 'Passaggio corto', 'Marcatura', 'Contrasto in piedi'],
+  TS: ['Resistenza', 'Velocità', 'Passaggio corto', 'Contrasto in piedi', 'Cross'],
+  TD: ['Accelerazione', 'Velocità', 'Resistenza', 'Dribbling', 'Cross'],
+  ES: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  ED: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  CDC: ['Intercettazioni', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Contrasto in piedi'],
+  CC: ['Resistenza', 'Passaggio corto', 'Forza', 'Contrasto in piedi', 'Posizione offensiva'],
+  COC: ['Visione', 'Passaggio corto', 'Dribbling', 'Tiro da lontano', 'Controllo palla'],
+  AS: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
+  AD: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
+  ATT: ['Finalizzazione', 'Velocità', 'Accelerazione', 'Colpo di testa', 'Forza', 'Posizione offensiva'],
 };
-const REASONS = [['fit', 'Role fit'], ['price', 'Price'], ['wage', 'Wage'], ['age', 'Age'], ['potential', 'Potential'], ['resale', 'Resale'], ['offer', 'Offer'], ['contract', 'Contract'], ['other', 'Other']];
-const KIND = { transfer: 'Signing', free: 'Free agent', loanIn: 'Loan in', promotion: 'Academy promotion', renewal: 'Renewal', sale: 'Sale', release: 'Release', loanOut: 'Loan out', return: 'Return from loan' };
-const WINDOW_LABELS = { 'Mercato estivo': 'Summer window', 'Mercato invernale': 'January window' };
-const windowLabel = (l) => WINDOW_LABELS[l] ?? l;
+const REASONS = [['fit', 'Fit col ruolo'], ['price', 'Prezzo'], ['wage', 'Ingaggio'], ['age', 'Età'], ['potential', 'Potenziale'], ['resale', 'Rivendita'], ['offer', 'Offerta'], ['contract', 'Contratto'], ['other', 'Altro']];
+const KIND = { transfer: 'Acquisto', free: 'Svincolato', loanIn: 'Prestito in entrata', promotion: "Promozione dall'Academy", renewal: 'Rinnovo', sale: 'Cessione', release: 'Svincolo', loanOut: 'Prestito in uscita', return: 'Rientro dal prestito' };
+// Data saved during the short English version of the app (12/12/2026) is converted on read.
+const EN_TO_IT_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'TS', RWB: 'TD', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
+const EN_ATTR = { 'Acceleration': 'Accelerazione', 'Sprint Speed': 'Velocità', 'Stamina': 'Resistenza', 'Strength': 'Forza', 'Jumping': 'Salto', 'Agility': 'Agilità', 'Balance': 'Equilibrio', 'Reactions': 'Reattività', 'Heading Accuracy': 'Colpo di testa', 'Short Passing': 'Passaggio corto', 'Long Passing': 'Passaggio lungo', 'Vision': 'Visione', 'Crossing': 'Cross', 'Ball Control': 'Controllo palla', 'Finishing': 'Finalizzazione', 'Long Shots': 'Tiro da lontano', 'Shot Power': 'Potenza di tiro', 'Att. Position': 'Posizione offensiva', 'Interceptions': 'Intercettazioni', 'Def. Awareness': 'Marcatura', 'Standing Tackle': 'Contrasto in piedi', 'Sliding Tackle': 'Contrasto in scivolata', 'Aggression': 'Aggressività', 'Composure': 'Freddezza', 'GK Diving': 'Tuffo', 'GK Handling': 'Presa', 'GK Kicking': 'Rinvio', 'GK Positioning': 'Piazzamento', 'GK Reflexes': 'Riflessi' };
+const WINDOW_IT = { 'Summer window': 'Mercato estivo', 'January window': 'Mercato invernale' };
+const itPos = (x) => { const u = String(x ?? '').trim().toUpperCase(); return EN_TO_IT_POS[u] ?? u; };
+function normalizePlayer(p) {
+  const o = { ...p };
+  if (o.position) o.position = itPos(o.position);
+  if (o.altPositions) o.altPositions = String(o.altPositions).split(/[,/ ]+/).filter(Boolean).map(itPos).join(', ');
+  if (o.foot === 'Right') o.foot = 'Destro';
+  if (o.foot === 'Left') o.foot = 'Sinistro';
+  if (o.attributes) o.attributes = Object.fromEntries(Object.entries(o.attributes).map(([k, v]) => [EN_ATTR[k] ?? k, v]));
+  return o;
+}
 const NATIONS = ['ENG', 'SCO', 'WAL', 'NIR', 'IRL', 'NED', 'BEL', 'DEN', 'NOR', 'SWE', 'FIN', 'ISL', 'FRA', 'GER', 'ESP', 'ITA', 'POR', 'AUT', 'SUI', 'USA', 'CAN', 'AUS', 'JAM', 'NGA', 'GHA'];
 // 5-3-2 drawn on a 68 x 105 pitch, attack at the top. `from`: positions that can fill the slot, best match first.
 const SLOTS = [
-  { from: ['ST', 'CF', 'LW', 'CAM'], x: 24, y: 20 }, { from: ['ST', 'CF', 'RW', 'CAM'], x: 44, y: 20 },
-  { from: ['LWB', 'LB', 'LM'], x: 7, y: 50 }, { from: ['CM', 'CAM', 'CDM'], x: 20, y: 44 }, { from: ['CM', 'CAM', 'CDM'], x: 48, y: 44 }, { from: ['RWB', 'RB', 'RM'], x: 61, y: 50 },
-  { from: ['CDM', 'CM'], x: 34, y: 58 },
-  { from: ['CB'], x: 16, y: 78 }, { from: ['CB'], x: 34, y: 81 }, { from: ['CB'], x: 52, y: 78 },
-  { from: ['GK'], x: 34, y: 97 },
+  { from: ['ATT', 'AS', 'COC'], x: 24, y: 20 }, { from: ['ATT', 'AD', 'COC'], x: 44, y: 20 },
+  { from: ['TS', 'ES'], x: 7, y: 50 }, { from: ['CC', 'COC', 'CDC'], x: 20, y: 44 }, { from: ['CC', 'COC', 'CDC'], x: 48, y: 44 }, { from: ['TD', 'ED'], x: 61, y: 50 },
+  { from: ['CDC', 'CC'], x: 34, y: 58 },
+  { from: ['DC'], x: 16, y: 78 }, { from: ['DC'], x: 34, y: 81 }, { from: ['DC'], x: 52, y: 78 },
+  { from: ['POR'], x: 34, y: 97 },
 ];
 
 const S = { db: null, user: null, uid: null, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null, players: [], events: [], unsub: [], barKey: '' };
@@ -68,23 +61,6 @@ let R = null;
 let onSubmit = null;
 let onInput = null;
 let warnRules = [];
-
-// ---------- legacy data ----------
-
-function parsePos(s) {
-  const p = String(s ?? '').trim().toUpperCase();
-  return POSITIONS.includes(p) ? p : (IT_POS[p] ?? p);
-}
-const parseFoot = (s) => (/^(sin|left|l$|s$)/i.test(String(s ?? '').trim()) ? 'Left' : 'Right');
-
-function normalizePlayer(p) {
-  const o = { ...p };
-  if (o.position) o.position = parsePos(o.position);
-  if (o.altPositions) o.altPositions = String(o.altPositions).split(/[,/ ]+/).filter(Boolean).map(parsePos).join(', ');
-  if (o.foot) o.foot = parseFoot(o.foot);
-  if (o.attributes) o.attributes = Object.fromEntries(Object.entries(o.attributes).map(([k, v]) => [ATTR_BY_KEY[norm(k)] ?? k, v]));
-  return o;
-}
 
 // ---------- boot ----------
 
@@ -96,18 +72,18 @@ async function boot() {
     if (!res.ok) throw new Error(res.status);
     R = createRules(await res.json());
   } catch {
-    status("Couldn't load the rulebook: reload the page.");
+    status('Non riesco a caricare il regolamento: ricarica la pagina.');
     return;
   }
   if (!window.claude?.use) {
-    status("Open this page in Claude: the group's database is only available there.");
+    status('Apri questa pagina in Claude: il database del gruppo è disponibile solo lì.');
     return;
   }
   const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
   S.db = db;
   S.user = user;
   if (!db) {
-    status('Database not available: open the page signed in with the invited account.');
+    status("Database non disponibile: apri la pagina dopo aver fatto l'accesso con l'account invitato.");
     return;
   }
   if (user) {
@@ -118,7 +94,7 @@ async function boot() {
 }
 
 function subscribeCareers() {
-  const timer = setTimeout(() => status("The database isn't answering yet: what you see may be out of date."), 10000);
+  const timer = setTimeout(() => status('Il database non risponde ancora: i dati mostrati potrebbero non essere aggiornati.'), 10000);
   S.db.collection('careers').onSnapshot(
     (snap) => {
       S.careers = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
@@ -182,11 +158,11 @@ function toast(msg) {
 
 function errText(e) {
   switch (e?.code) {
-    case 'invalid_argument': return "You can't change the data: ask the owner to invite you as a Contributor.";
-    case 'quota_exceeded': return "The group's database is full: delete old data before adding more.";
-    case 'resource_exhausted': return 'Too many operations at once: try again in a few seconds.';
-    case 'revoked': case 'not_granted': return 'The database is no longer available on this page.';
-    default: return "That didn't work: try again.";
+    case 'invalid_argument': return 'Non puoi modificare i dati: chiedi al proprietario di invitarti come Collaboratore.';
+    case 'quota_exceeded': return 'Il database del gruppo è pieno: elimina dati vecchi prima di aggiungerne altri.';
+    case 'resource_exhausted': return 'Troppe operazioni in poco tempo: riprova tra qualche secondo.';
+    case 'revoked': case 'not_granted': return 'Accesso al database non più disponibile in questa pagina.';
+    default: return 'Operazione non riuscita: riprova.';
   }
 }
 
@@ -249,28 +225,28 @@ function render() {
 
 function renderHeader() {
   const c = S.career;
-  $('#club').textContent = c ? c.club || 'Unnamed career' : 'DoF Desk';
+  $('#club').textContent = c ? c.club || 'Carriera senza nome' : 'DoF Desk';
   $('#meta').textContent = c
-    ? [divName(c.division), `season ${c.season?.number ?? '–'} (${seasonLabel(c.season?.year)})`, c.formation, windowLabel(c.window?.label)].filter(Boolean).join(' · ')
-    : "The Director of Football's desk";
+    ? [divName(c.division), `stagione ${c.season?.number ?? '–'} (${seasonLabel(c.season?.year)})`, c.formation, WINDOW_IT[c.window?.label] ?? c.window?.label].filter(Boolean).join(' · ')
+    : 'La scrivania del Direttore Sportivo';
   const key = JSON.stringify([S.careers.map((x) => [x.id, x.club]), S.careerId, !!S.db, readOnly()]);
   if (key === S.barKey) return;
   S.barKey = key;
   const bar = $('#careerbar');
   const sel = S.careers.length > 1
-    ? `<label for="career-select" class="note" style="color:#dbe4ff">Career</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Unnamed')}</option>`).join('')}</select>`
+    ? `<label for="career-select" class="note" style="color:#dbe4ff">Carriera</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Senza nome')}</option>`).join('')}</select>`
     : '';
   bar.innerHTML = sel
-    + (c ? `<button type="button" data-act="career-edit"${dis()}>Settings</button>` : '')
-    + (S.db && S.careers.length ? `<button type="button" data-act="career-new"${dis()}>New career</button>` : '');
+    + (c ? `<button type="button" data-act="career-edit"${dis()}>Impostazioni</button>` : '')
+    + (S.db && S.careers.length ? `<button type="button" data-act="career-new"${dis()}>Nuova carriera</button>` : '');
 }
 
 function emptyHTML() {
   return `<div class="empty">
-    <h2>Start the group's career</h2>
-    <p>Set the club, division, season and budget. Then add the squad: by hand, from a CSV file or by pasting a table. From then on everyone invited to this page sees the same career, updated live.</p>
-    ${readOnly() ? '<p class="note">You can only read: creating the career needs a Contributor invitation.</p>' : ''}
-    <button type="button" class="main" data-act="career-new"${dis()}>Create the career</button>
+    <h2>Apri la carriera del gruppo</h2>
+    <p>Indica club, categoria, stagione e budget. Poi inserisci la rosa: a mano o incollando una tabella. Da quel momento chi è invitato a questa pagina vede la stessa carriera, aggiornata in tempo reale.</p>
+    ${readOnly() ? '<p class="note">Puoi solo leggere: per creare la carriera serve essere invitati come Collaboratore.</p>' : ''}
+    <button type="button" class="main" data-act="career-new"${dis()}>Crea la carriera</button>
   </div>`;
 }
 
@@ -286,14 +262,14 @@ function deskHTML() {
   const lim = R.division(div).foreignersPerWindow;
   const w = c.window ?? {};
   const figs = [
-    [money(w.budgetRemaining), `transfer budget left, of ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
-    [money(bill), c.wageBudget ? `weekly wage bill, of ${money(c.wageBudget)}` : 'weekly wage bill', c.wageBudget && bill > c.wageBudget ? 'bad' : ''],
-    [top ? money(top * g.wageCap.multipleOfHighestWage) : '–', top ? `wage cap: ${g.wageCap.multipleOfHighestWage}× the highest (${money(top)})` : 'wage cap: needs at least one wage', ''],
-    [String(act.length), `players in the squad (${g.squad.minSize}–${g.squad.maxSize} at window close)`, act.length < g.squad.minSize || act.length > g.squad.maxSize ? 'warn' : ''],
-    [String(prof.young.count), `under 21 (guideline: at least ${prof.young.indicativeMin})`, prof.young.count < prof.young.indicativeMin ? 'warn' : ''],
-    [String(prof.experienced.count), `over 28 (guideline: at least ${prof.experienced.indicativeMin})`, prof.experienced.count < prof.experienced.indicativeMin ? 'warn' : ''],
-    [`${prof.loans}/${g.loansIn.maxInSquad}`, 'loan players in the squad', prof.loans > g.loansIn.maxInSquad ? 'bad' : ''],
-    [lim == null ? String(w.foreignersSigned ?? 0) : `${w.foreignersSigned ?? 0}/${lim}`, 'players from outside the UK and Ireland signed this window', lim != null && (w.foreignersSigned ?? 0) > lim ? 'bad' : ''],
+    [money(w.budgetRemaining), `budget trasferimenti residuo, su ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
+    [money(bill), c.wageBudget ? `monte ingaggi a settimana, su ${money(c.wageBudget)}` : 'monte ingaggi a settimana', c.wageBudget && bill > c.wageBudget ? 'bad' : ''],
+    [top ? money(top * g.wageCap.multipleOfHighestWage) : '–', top ? `tetto ingaggi: ${g.wageCap.multipleOfHighestWage}× il più alto (${money(top)})` : 'tetto ingaggi: serve almeno un ingaggio', ''],
+    [String(act.length), `giocatori in rosa (${g.squad.minSize}–${g.squad.maxSize} a fine finestra)`, act.length < g.squad.minSize || act.length > g.squad.maxSize ? 'warn' : ''],
+    [String(prof.young.count), `under 21 (indicazione: almeno ${prof.young.indicativeMin})`, prof.young.count < prof.young.indicativeMin ? 'warn' : ''],
+    [String(prof.experienced.count), `over 28 (indicazione: almeno ${prof.experienced.indicativeMin})`, prof.experienced.count < prof.experienced.indicativeMin ? 'warn' : ''],
+    [`${prof.loans}/${g.loansIn.maxInSquad}`, 'giocatori in prestito in rosa', prof.loans > g.loansIn.maxInSquad ? 'bad' : ''],
+    [lim == null ? String(w.foreignersSigned ?? 0) : `${w.foreignersSigned ?? 0}/${lim}`, 'stranieri extra UK/Irlanda presi in questa finestra', lim != null && (w.foreignersSigned ?? 0) > lim ? 'bad' : ''],
   ];
   const alerts = [
     ...R.validateSquad(st).violations,
@@ -304,15 +280,15 @@ function deskHTML() {
   return `<div class="desk">
     <div>
       <div class="pitch">${pitchSVG(act)}</div>
-      <p class="note" style="margin-top:8px">The pitch lines up the 5-3-2 with the best OVR available for each role. Dashed circles are uncovered roles.</p>
+      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con il miglior OVR disponibile per ruolo. I cerchi tratteggiati sono i ruoli scoperti.</p>
     </div>
     <div>
-      <h2>The club today</h2>
+      <h2>La situazione del club</h2>
       <div class="figs">${figs.map(([b, s, k]) => `<div class="fig ${k}"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
       <ul class="alerts">${alerts.length
-        ? alerts.map((a) => `<li class="${a.severity}">${a.severity === 'error' ? 'Rule: ' : 'Guideline: '}${esc(a.message)}</li>`).join('')
-        : '<li class="clear">No rule broken and no guideline overridden.</li>'}</ul>
-      <div class="bars" aria-label="Squad by age band">${bands.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><i class="${k === 'under 21' ? 'young' : ''}" style="width:${(n / maxBand) * 100}%"></i><s>${n}</s></div>`).join('')}</div>
+        ? alerts.map((a) => `<li class="${a.severity}">${a.severity === 'error' ? 'Vincolo: ' : 'Indicazione: '}${esc(a.message.replace(/^Indicazione: /, ''))}</li>`).join('')
+        : '<li class="clear">Nessun vincolo violato e nessuna indicazione disattesa.</li>'}</ul>
+      <div class="bars" aria-label="Rosa per fascia d'età">${bands.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><i class="${k === 'under 21' ? 'young' : ''}" style="width:${(n / maxBand) * 100}%"></i><s>${n}</s></div>`).join('')}</div>
     </div>
   </div>`;
 }
@@ -320,8 +296,7 @@ function deskHTML() {
 function lineup(players) {
   const used = new Set();
   const out = SLOTS.map(() => null);
-  const passes = Math.max(...SLOTS.map((s) => s.from.length));
-  for (let pass = 0; pass < passes; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     SLOTS.forEach((s, i) => {
       if (out[i] || !s.from[pass]) return;
       const best = players.filter((p) => !used.has(p.id) && p.position === s.from[pass]).sort((a, b) => (b.ovr ?? 0) - (a.ovr ?? 0))[0];
@@ -342,12 +317,12 @@ function pitchSVG(players) {
     const p = xi[i];
     const role = s.from[0];
     if (!p) {
-      return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${s.x}" y="${s.y + 1}" font-size="2.6" text-anchor="middle" fill="#fff" font-weight="700">${role}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">uncovered</text></g>`;
+      return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${s.x}" y="${s.y + 1}" font-size="2.6" text-anchor="middle" fill="#fff" font-weight="700">${role}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">scoperto</text></g>`;
     }
     const surname = String(p.name ?? '').trim().split(/\s+/).pop().slice(0, 13);
     return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#fff"/><text x="${s.x}" y="${s.y + 1.1}" font-size="3.1" text-anchor="middle" fill="#11151c" font-weight="700">${esc(p.ovr ?? '–')}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.9" text-anchor="middle" fill="#fff" font-weight="600">${esc(surname)}</text></g>`;
   }).join('');
-  return `<svg viewBox="0 0 68 105" role="img" aria-label="5-3-2 line-up from the squad"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
+  return `<svg viewBox="0 0 68 105" role="img" aria-label="Formazione 5-3-2 con i giocatori in rosa"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
 }
 
 function squadHTML() {
@@ -356,41 +331,41 @@ function squadHTML() {
   const rows = act.map((p) => {
     const why = lastShort(p);
     return `<tr data-act="player" data-id="${esc(p.id)}" tabindex="0">
-      <td><b>${esc(p.name)}</b>${p.loan ? '<span class="tag">on loan</span>' : ''}${R.isForeign(p) ? '<span class="tag">non-UK/IRL</span>' : ''}</td>
+      <td><b>${esc(p.name)}</b>${p.loan ? '<span class="tag">prestito</span>' : ''}${R.isForeign(p) ? '<span class="tag">extra UK/IRL</span>' : ''}</td>
       <td><span class="pos">${esc(p.position)}</span></td>
       <td class="num">${esc(p.age)}</td>
       <td class="num">${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td>
       <td class="num">${money(p.wage)}</td>
-      <td class="num">${esc(p.contractUntil ?? (p.loan ? 'loan' : '–'))}</td>
-      <td><span class="why${why ? '' : ' none'}">${why ? esc(why) : 'already in the squad, no rationale'}</span></td>
+      <td class="num">${esc(p.contractUntil ?? (p.loan ? 'prestito' : '–'))}</td>
+      <td><span class="why${why ? '' : ' none'}">${why ? esc(why) : 'già in rosa, senza motivazione'}</span></td>
     </tr>`;
   }).join('');
   const outRows = out.map((p) => {
     const ex = p.exit ?? {};
-    return `<li><time>${ex.at ? fmtDate(ex.at) : ''}</time><div><b><button type="button" class="quiet" data-act="player" data-id="${esc(p.id)}" style="padding:0;min-height:0">${esc(p.name)}</button></b><p>${esc(KIND[ex.kind] ?? 'Left')}${ex.fee ? ` · ${money(ex.fee)}` : ''}${ex.club ? ` · ${esc(ex.club)}` : ''} — ${esc(lastShort(p))}</p></div></li>`;
+    return `<li><time>${ex.at ? fmtDate(ex.at) : ''}</time><div><b><button type="button" class="quiet" data-act="player" data-id="${esc(p.id)}" style="padding:0;min-height:0">${esc(p.name)}</button></b><p>${esc(KIND[ex.kind] ?? 'Uscito')}${ex.fee ? ` · ${money(ex.fee)}` : ''}${ex.club ? ` · ${esc(ex.club)}` : ''} — ${esc(lastShort(p))}</p></div></li>`;
   }).join('');
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <h2 style="margin:0">Squad</h2>
+      <h2 style="margin:0">Rosa</h2>
       <div class="row">
-        <button type="button" class="main" data-act="signing"${dis()}>New signing</button>
-        <button type="button" data-act="add-squad"${dis()}>Player already in the squad</button>
-        <button type="button" data-act="paste"${dis()}>Import CSV</button>
+        <button type="button" class="main" data-act="signing"${dis()}>Nuovo acquisto</button>
+        <button type="button" data-act="add-squad"${dis()}>Giocatore già in rosa</button>
+        <button type="button" data-act="paste"${dis()}>Importa CSV</button>
       </div>
     </div>
     ${act.length
-      ? `<div class="scroll"><table class="stack"><thead><tr><th>Player</th><th>Pos</th><th>Age</th><th>OVR / POT</th><th>Wage</th><th>Contract</th><th>Rationale</th></tr></thead><tbody>${rows}</tbody></table></div>
-         <p class="note" style="margin-top:8px">Tap a player to see the card, correct it or make a decision: renewal, sale, release, loan out.</p>`
-      : `<div class="empty"><h3>The squad is empty</h3><p>Add the players you have today: "Import CSV" takes a CSV file or rows copied from a spreadsheet, attributes included. ChatGPT can prepare the CSV from FC screenshots: the import window has the instructions to copy. Signings from now on go through "New signing", with the checks and the rationale.</p></div>`}
-    ${out.length ? `<details><summary>Left the club or out on loan (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}
+      ? `<div class="scroll"><table class="stack"><thead><tr><th>Giocatore</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Ingaggio</th><th>Contratto</th><th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
+         <p class="note" style="margin-top:8px">Tocca un giocatore per vederne la scheda, correggerla o prendere una decisione: rinnovo, cessione, svincolo, prestito.</p>`
+      : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Importa CSV" accetta un file CSV o righe copiate da un foglio, anche con gli attributi. Il CSV si può far preparare a ChatGPT dalle schermate di FC: nella finestra di import trovi le istruzioni da copiare. Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
+    ${out.length ? `<details><summary>Usciti e in prestito altrove (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}
   </section>`;
 }
 
 function historyHTML() {
   if (!S.events.length) return '';
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
-    <h2>Decisions</h2>
-    <ul class="log">${S.events.map((e) => `<li><time>${fmtDate(e.at)}</time><div><b>${esc(KIND[e.kind] ?? e.kind)}: ${esc(e.playerName ?? '')}</b><p>${esc(e.short ?? '')}${e.by ? ` · <span data-uid="${esc(e.by)}">a member</span>` : ''}</p></div></li>`).join('')}</ul>
+    <h2>Decisioni</h2>
+    <ul class="log">${S.events.map((e) => `<li><time>${fmtDate(e.at)}</time><div><b>${esc(KIND[e.kind] ?? e.kind)}: ${esc(e.playerName ?? '')}</b><p>${esc(e.short ?? '')}${e.by ? ` · <span data-uid="${esc(e.by)}">un membro</span>` : ''}</p></div></li>`).join('')}</ul>
   </section>`;
 }
 
@@ -402,7 +377,7 @@ async function fillNames() {
   try { ps = (await S.user.profiles(ids)) ?? {}; } catch { return; }
   for (const s of spans) {
     const id = s.dataset.uid;
-    s.textContent = id === S.uid ? 'you' : (ps[id]?.name || 'a member');
+    s.textContent = id === S.uid ? 'tu' : (ps[id]?.name || 'un membro');
   }
 }
 
@@ -412,7 +387,6 @@ const dlg = $('#dlg');
 
 function openDialog(html, submit, input) {
   dlg.innerHTML = `<form id="f" novalidate>${html}</form>`;
-  delete dlg.dataset.player;
   onSubmit = submit;
   onInput = input ?? null;
   warnRules = [];
@@ -423,39 +397,37 @@ function openDialog(html, submit, input) {
 
 function closeDialog() { dlg.close(); onSubmit = null; onInput = null; }
 
-const head = (title, sub) => `<div class="head"><div><h2 id="dlg-title" style="margin:0">${esc(title)}</h2>${sub ? `<p class="note" style="margin:4px 0 0">${esc(sub)}</p>` : ''}</div><button type="button" class="quiet" data-act="close">Close</button></div>`;
+const head = (title, sub) => `<div class="head"><div><h2 id="dlg-title" style="margin:0">${esc(title)}</h2>${sub ? `<p class="note" style="margin:4px 0 0">${esc(sub)}</p>` : ''}</div><button type="button" class="quiet" data-act="close">Chiudi</button></div>`;
 const field = (id, label, value = '', attrs = '') => `<label for="${id}">${label}<input id="${id}" value="${esc(value ?? '')}" ${attrs}></label>`;
 const select = (id, label, options, value) => `<label for="${id}">${label}<select id="${id}">${options.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 const val = (id) => $(`#${id}`)?.value.trim() ?? '';
-const check = (id, label, on = false) => `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="${id}" style="width:22px;min-height:22px"${on ? ' checked' : ''}> ${label}</label>`;
 
 // ---------- career form ----------
 
 function careerForm(c) {
   const isNew = !c;
-  const d = c ?? { club: '', division: 'league-one', formation: '5-3-2', season: { number: 1, year: new Date().getFullYear() }, window: { label: 'Summer window' } };
+  const d = c ?? { club: '', division: 'league-one', formation: '5-3-2 contenimento', season: { number: 1, year: new Date().getFullYear() }, window: { label: 'Mercato estivo' } };
   const divs = R.rulebook.divisionOrder.map((id) => [id, divName(id)]);
-  const win = windowLabel(d.window?.label);
-  openDialog(`${head(isNew ? 'New career' : 'Career settings', isNew ? 'Everyone invited to this page will see the same career.' : '')}
+  openDialog(`${head(isNew ? 'Nuova carriera' : 'Impostazioni della carriera', isNew ? 'Chi è invitato a questa pagina vedrà la stessa carriera.' : '')}
     <div class="grid">
       ${field('c-club', 'Club', d.club, 'required autocomplete="off"')}
-      ${select('c-div', 'Division', divs, d.division)}
-      ${field('c-num', 'Season no.', d.season?.number, 'type="number" min="1" inputmode="numeric"')}
-      ${field('c-year', 'Season start year', d.season?.year, 'type="number" min="2000" max="2100" inputmode="numeric"')}
-      ${field('c-form', 'Formation', d.formation)}
-      ${select('c-win', 'Transfer window', [['Summer window', 'Summer window'], ['January window', 'January window']], win)}
+      ${select('c-div', 'Categoria', divs, d.division)}
+      ${field('c-num', 'Stagione n.', d.season?.number, 'type="number" min="1" inputmode="numeric"')}
+      ${field('c-year', 'Anno di inizio stagione', d.season?.year, 'type="number" min="2000" max="2100" inputmode="numeric"')}
+      ${field('c-form', 'Modulo', d.formation)}
+      ${select('c-win', 'Finestra di mercato', [['Mercato estivo', 'Mercato estivo'], ['Mercato invernale', 'Mercato invernale']], WINDOW_IT[d.window?.label] ?? d.window?.label)}
     </div>
     <div class="grid">
-      ${field('c-budget', 'Transfer budget (£)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
-      ${isNew ? '' : field('c-left', 'Transfer budget left (£)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
-      ${field('c-wages', 'Weekly wage budget (£)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
-      ${field('c-slots', 'Coach slots', d.coachSlots, 'type="number" min="0" inputmode="numeric"')}
-      ${isNew ? '' : field('c-foreign', 'Non-UK/IRL players signed this window', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
-      ${isNew ? '' : field('c-marquee', 'Marquee signings used', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
+      ${field('c-budget', 'Budget trasferimenti (£)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
+      ${isNew ? '' : field('c-left', 'Budget residuo (£)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
+      ${field('c-wages', 'Budget ingaggi a settimana (£)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
+      ${field('c-slots', 'Slot preparatori', d.coachSlots, 'type="number" min="0" inputmode="numeric"')}
+      ${isNew ? '' : field('c-foreign', 'Stranieri presi in questa finestra', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
+      ${isNew ? '' : field('c-marquee', 'Colpi stagionali usati', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
     </div>
-    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${isNew ? 'Create the career' : 'Save'}</button></div>`,
+    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${isNew ? 'Crea la carriera' : 'Salva'}</button></div>`,
   async () => {
-    if (!val('c-club') || num(val('c-budget')) == null) { toast('The club name and the transfer budget are required.'); return; }
+    if (!val('c-club') || num(val('c-budget')) == null) { toast('Servono almeno il nome del club e il budget trasferimenti.'); return; }
     const data = {
       club: val('c-club'), division: val('c-div'), formation: val('c-form'),
       wageBudget: num(val('c-wages')), coachSlots: num(val('c-slots')),
@@ -468,36 +440,36 @@ function careerForm(c) {
         createdBy: S.uid, createdAt: Date.now(),
       });
       let id = null;
-      const ok = await run(async () => { id = (await S.db.collection('careers').add(clean(data))).id; }, 'Career created.');
+      const ok = await run(async () => { id = (await S.db.collection('careers').add(clean(data))).id; }, 'Carriera creata.');
       if (ok) { closeDialog(); selectCareer(id); render(); }
     } else {
       Object.assign(data, {
         season: { number: num(val('c-num')), year: num(val('c-year')), marqueeUsed: num(val('c-marquee')) ?? 0 },
         window: { label: val('c-win'), budgetStart: num(val('c-budget')), budgetRemaining: num(val('c-left')), foreignersSigned: num(val('c-foreign')) ?? 0 },
       });
-      if (await run(() => S.db.doc(`careers/${S.careerId}`).update(clean(data)), 'Settings saved.')) closeDialog();
+      if (await run(() => S.db.doc(`careers/${S.careerId}`).update(clean(data)), 'Impostazioni salvate.')) closeDialog();
     }
   });
 }
 
 // ---------- player form ----------
 
-const attrLine = (name = '', v = '') => `<div class="line attr"><input list="attr-list" aria-label="Attribute" data-k="name" value="${esc(name)}" placeholder="e.g. Short Passing"><input type="number" min="1" max="99" inputmode="numeric" aria-label="Value" data-k="val" value="${esc(v)}"><button type="button" class="quiet" data-act="del-line" aria-label="Remove">✕</button></div>`;
-const reasonLine = (r = {}) => `<div class="line"><select aria-label="Reason type" data-k="type">${REASONS.map(([v, l]) => `<option value="${v}"${r.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input aria-label="Reason" data-k="text" value="${esc(r.text ?? '')}" placeholder="e.g. short passing 78: can play as a deep-lying playmaker"><button type="button" class="quiet" data-act="del-line" aria-label="Remove">✕</button></div>`;
-const ruleOptions = (sel = '') => `<option value="">no guideline</option>${warnRules.map((r) => `<option value="${esc(r.rule)}"${r.rule === sel ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}`;
-const againstLine = (a = {}) => `<div class="line"><select aria-label="Guideline it answers" data-k="rule">${ruleOptions(a.rule)}</select><input aria-label="Despite" data-k="text" value="${esc(a.text ?? '')}" placeholder="e.g. he is 31, but we need experience at the back"><button type="button" class="quiet" data-act="del-line" aria-label="Remove">✕</button></div>`;
+const attrLine = (name = '', v = '') => `<div class="line attr"><input list="attr-list" aria-label="Attributo" data-k="name" value="${esc(name)}" placeholder="es. Passaggio corto"><input type="number" min="1" max="99" inputmode="numeric" aria-label="Valore" data-k="val" value="${esc(v)}"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
+const reasonLine = (r = {}) => `<div class="line"><select aria-label="Tipo di ragione" data-k="type">${REASONS.map(([v, l]) => `<option value="${v}"${r.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input aria-label="Ragione" data-k="text" value="${esc(r.text ?? '')}" placeholder="es. passaggio corto 78: può fare il regista difensivo"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
+const ruleOptions = (sel = '') => `<option value="">nessuna regola</option>${warnRules.map((r) => `<option value="${esc(r.rule)}"${r.rule === sel ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}`;
+const againstLine = (a = {}) => `<div class="line"><select aria-label="Indicazione a cui risponde" data-k="rule">${ruleOptions(a.rule)}</select><input aria-label="Nonostante" data-k="text" value="${esc(a.text ?? '')}" placeholder="es. ha 31 anni, ma serve esperienza in difesa"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
 
 function rationaleHTML() {
-  return `<fieldset><legend>Rationale: why this player</legend>
-    <p class="note" style="margin:0">The concrete reasons, tied to his numbers: price, wage, role fit with the attributes that prove it.</p>
+  return `<fieldset><legend>Motivazione: perché questo giocatore</legend>
+    <p class="note" style="margin:0">Le ragioni concrete, legate ai suoi numeri: prezzo, ingaggio, fit col ruolo con gli attributi che lo dimostrano.</p>
     <div class="lines" id="reasons">${reasonLine()}</div>
-    <div><button type="button" class="quiet" data-act="add-reason">+ Add a reason</button></div>
-    <h3 style="margin:6px 0 0">Despite</h3>
-    <p class="note" style="margin:0">What you accept anyway. Every guideline you override must be justified here, choosing the guideline it answers.</p>
+    <div><button type="button" class="quiet" data-act="add-reason">+ Aggiungi ragione</button></div>
+    <h3 style="margin:6px 0 0">Nonostante</h3>
+    <p class="note" style="margin:0">Cosa si accetta lo stesso. Ogni indicazione disattesa va motivata qui, scegliendo la regola a cui risponde.</p>
     <div class="lines" id="against"></div>
-    <div><button type="button" class="quiet" data-act="add-against">+ Add</button></div>
-    <label for="short">Short form, carried into every future decision<input id="short" maxlength="150" autocomplete="off"></label>
-    <div class="row"><button type="button" class="quiet" data-act="compose-short">Build from the reasons</button><span class="note" id="short-n">0/150</span></div>
+    <div><button type="button" class="quiet" data-act="add-against">+ Aggiungi</button></div>
+    <label for="short">Forma breve, riportata in ogni decisione futura<input id="short" maxlength="150" autocomplete="off"></label>
+    <div class="row"><button type="button" class="quiet" data-act="compose-short">Componi dalle ragioni</button><span class="note" id="short-n">0/150</span></div>
   </fieldset>`;
 }
 
@@ -509,7 +481,7 @@ function readRationale() {
 
 function composeShort(name) {
   const r = readRationale();
-  let s = `${name ? name + ': ' : ''}${r.reasons.map((x) => x.text).join(', ')}${r.against.length ? ', despite ' + r.against.map((x) => x.text).join(', ') : ''}`;
+  let s = `${name ? name + ': ' : ''}${r.reasons.map((x) => x.text).join(', ')}${r.against.length ? ', nonostante ' + r.against.map((x) => x.text).join(', ') : ''}`;
   if (s.length > 150) s = s.slice(0, 149) + '…';
   $('#short').value = s;
   $('#short-n').textContent = `${s.length}/150`;
@@ -517,15 +489,15 @@ function composeShort(name) {
 
 function historyBlock(p) {
   if (!p.rationales?.length) return '';
-  return `<div class="hist"><h3>Rationales</h3>${p.rationales.map((r) => `<p><b>${esc(KIND[r.kind] ?? r.kind)}${r.at ? ` · ${fmtDate(r.at)}` : ''}</b> — ${esc(r.short)}</p>${r.reasons?.length ? `<p class="note">Why: ${r.reasons.map((x) => esc(x.text)).join('; ')}</p>` : ''}${r.against?.length ? `<p class="note">Despite: ${r.against.map((x) => esc(x.text)).join('; ')}</p>` : ''}`).join('')}</div>`;
+  return `<div class="hist"><h3>Motivazioni</h3>${p.rationales.map((r) => `<p><b>${esc(KIND[r.kind] ?? r.kind)}${r.at ? ` · ${fmtDate(r.at)}` : ''}</b> — ${esc(r.short)}</p>${r.reasons?.length ? `<p class="note">Perché: ${r.reasons.map((x) => esc(x.text)).join('; ')}</p>` : ''}${r.against?.length ? `<p class="note">Nonostante: ${r.against.map((x) => esc(x.text)).join('; ')}</p>` : ''}`).join('')}</div>`;
 }
 
 function showChecks(res, extra = []) {
   const vs = [...res.violations, ...extra];
-  warnRules = vs.filter((v) => v.severity === 'warning').map((v) => ({ rule: v.rule, label: v.message.slice(0, 70) }));
+  warnRules = vs.filter((v) => v.severity === 'warning').map((v) => ({ rule: v.rule, label: v.message.replace(/^Indicazione: /, '').slice(0, 70) }));
   $('#checks').innerHTML = vs.length
-    ? vs.map((v) => `<li class="${v.severity}">${v.severity === 'error' ? 'Rule, blocks: ' : 'Guideline, justify it: '}${esc(v.message)}</li>`).join('')
-    : '<li class="clear">All checks pass.</li>';
+    ? vs.map((v) => `<li class="${v.severity}">${v.severity === 'error' ? 'Vincolo, blocca: ' : 'Indicazione, va motivata: '}${esc(v.message.replace(/^Indicazione: /, ''))}</li>`).join('')
+    : '<li class="clear">Tutti i controlli sono rispettati.</li>';
   for (const s of $$('#against [data-k=rule]')) {
     if (document.activeElement === s) continue;
     const cur = s.value;
@@ -534,30 +506,30 @@ function showChecks(res, extra = []) {
 }
 
 function playerFields(p = {}, mode) {
-  const divs = [['', '–'], ...R.rulebook.divisionOrder.map((id) => [id, divName(id)]), ['other', 'Other league']];
+  const divs = [['', '–'], ...R.rulebook.divisionOrder.map((id) => [id, divName(id)]), ['other', 'Altro campionato']];
   return `<div class="grid">
-      ${field('p-name', 'Name', p.name, 'required autocomplete="off"')}
-      ${select('p-pos', 'Position', POSITIONS.map((x) => [x, x]), p.position ?? 'CB')}
-      ${field('p-alt', 'Alternative positions', p.altPositions, 'placeholder="e.g. LB, CDM"')}
-      ${field('p-age', 'Age', p.age, 'type="number" min="14" max="45" inputmode="numeric" required')}
-      ${field('p-nat', 'Nationality (code)', p.nationality ?? 'ENG', 'list="nat-list" autocomplete="off"')}
+      ${field('p-name', 'Nome', p.name, 'required autocomplete="off"')}
+      ${select('p-pos', 'Ruolo', POSITIONS.map((x) => [x, x]), p.position ?? 'DC')}
+      ${field('p-alt', 'Ruoli alternativi', p.altPositions, 'placeholder="es. TS, CDC"')}
+      ${field('p-age', 'Età', p.age, 'type="number" min="14" max="45" inputmode="numeric" required')}
+      ${field('p-nat', 'Nazionalità (codice)', p.nationality ?? 'ENG', 'list="nat-list" autocomplete="off"')}
       ${field('p-ovr', 'OVR', p.ovr, 'type="number" min="1" max="99" inputmode="numeric"')}
-      ${field('p-pot', 'Potential', p.potential, 'type="number" min="1" max="99" inputmode="numeric"')}
-      ${field('p-h', 'Height (cm)', p.height, 'type="number" min="150" max="215" inputmode="numeric"')}
-      ${select('p-foot', 'Foot', [['Right', 'Right'], ['Left', 'Left']], p.foot ?? 'Right')}
-      ${field('p-wage', 'Weekly wage (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}
-      ${field('p-value', 'Market value (£)', p.value, 'type="number" min="0" inputmode="numeric"')}
-      ${mode === 'signing' ? '' : field('p-until', 'Contract until', p.contractUntil, 'type="number" min="2000" max="2100" inputmode="numeric"')}
+      ${field('p-pot', 'Potenziale', p.potential, 'type="number" min="1" max="99" inputmode="numeric"')}
+      ${field('p-h', 'Altezza (cm)', p.height, 'type="number" min="150" max="215" inputmode="numeric"')}
+      ${select('p-foot', 'Piede', [['Destro', 'Destro'], ['Sinistro', 'Sinistro']], p.foot ?? 'Destro')}
+      ${field('p-wage', 'Ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}
+      ${field('p-value', 'Valore di mercato (£)', p.value, 'type="number" min="0" inputmode="numeric"')}
+      ${mode === 'signing' ? '' : field('p-until', 'Contratto fino al', p.contractUntil, 'type="number" min="2000" max="2100" inputmode="numeric"')}
     </div>
     <datalist id="nat-list">${NATIONS.map((n) => `<option value="${n}">`).join('')}</datalist>
-    <fieldset><legend>Loan</legend>
-      ${check('p-loan', 'On loan from another club', !!p.loan)}
-      <div class="grid">${field('p-lclub', 'Parent club', p.loan?.parentClub)}${select('p-ldiv', "Parent club's league", divs, p.loan?.parentDivision ?? '')}</div>
+    <fieldset><legend>Prestito</legend>
+      <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="p-loan" style="width:22px;min-height:22px"${p.loan ? ' checked' : ''}> In prestito da un altro club</label>
+      <div class="grid">${field('p-lclub', 'Club proprietario', p.loan?.parentClub)}${select('p-ldiv', 'Campionato del club', divs, p.loan?.parentDivision ?? '')}</div>
     </fieldset>
-    <fieldset><legend>Key attributes for the role</legend>
-      <p class="note" style="margin:0">The numbers the fit is based on: rationales point to them.</p>
+    <fieldset><legend>Attributi chiave del ruolo</legend>
+      <p class="note" style="margin:0">Sono i numeri su cui si basa il fit: le motivazioni li citano.</p>
       <div class="lines" id="attrs">${Object.entries(p.attributes ?? {}).map(([k, v]) => attrLine(k, v)).join('')}</div>
-      <div class="row"><button type="button" class="quiet" data-act="suggest-attrs">Suggest for the position</button><button type="button" class="quiet" data-act="add-attr">+ Add attribute</button></div>
+      <div class="row"><button type="button" class="quiet" data-act="suggest-attrs">Suggerisci per il ruolo</button><button type="button" class="quiet" data-act="add-attr">+ Aggiungi attributo</button></div>
       <datalist id="attr-list">${ATTRS.map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
     </fieldset>`;
 }
@@ -575,21 +547,21 @@ function readPlayer() {
 
 function squadForm(p) {
   const isNew = !p;
-  openDialog(`${head(isNew ? 'Player already in the squad' : p.name, isNew ? 'For players you already have: no market checks and no rationale.' : 'Player card')}
+  openDialog(`${head(isNew ? 'Giocatore già in rosa' : p.name, isNew ? 'Per i giocatori che hai già: senza controlli di mercato e senza motivazione.' : 'Scheda del giocatore')}
     ${playerFields(p ?? {}, 'squad')}
     ${p ? historyBlock(p) : ''}
     <div class="foot">
-      <div class="row">${p ? `<button type="button" data-act="decide" data-id="${esc(p.id)}"${dis()}>${p.status === 'loanedOut' ? 'Return from loan' : 'Decision: renewal, sale…'}</button><button type="button" class="danger" data-act="delete" data-id="${esc(p.id)}"${dis()}>Delete</button>` : ''}</div>
-      <button type="submit" class="main"${dis()}>Save</button>
+      <div class="row">${p ? `<button type="button" data-act="decide" data-id="${esc(p.id)}"${dis()}>${p.status === 'loanedOut' ? 'Rientro dal prestito' : 'Decisione: rinnovo, cessione…'}</button><button type="button" class="danger" data-act="delete" data-id="${esc(p.id)}"${dis()}>Elimina</button>` : ''}</div>
+      <button type="submit" class="main"${dis()}>Salva</button>
     </div>`,
   async () => {
     const d = readPlayer();
-    if (!d.name || d.age == null) { toast('Name and age are required.'); return; }
+    if (!d.name || d.age == null) { toast('Servono almeno nome ed età.'); return; }
     if (isNew) {
-      const ok = await run(() => S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...d, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid })), `${d.name} added to the squad.`);
+      const ok = await run(() => S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...d, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid })), `${d.name} aggiunto alla rosa.`);
       if (ok) closeDialog();
     } else {
-      const ok = await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ ...d, updatedAt: Date.now() })), 'Card saved.');
+      const ok = await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ ...d, loan: d.loan, updatedAt: Date.now() })), 'Scheda salvata.');
       if (ok) closeDialog();
     }
   });
@@ -599,20 +571,20 @@ function squadForm(p) {
 
 function signingForm() {
   const c = S.career;
-  openDialog(`${head('New signing', `${windowLabel(c.window?.label) ?? 'Window'} · transfer budget left ${money(c.window?.budgetRemaining)}`)}
-    <fieldset><legend>Deal</legend>
+  openDialog(`${head('Nuovo acquisto', `${WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra'} · budget residuo ${money(c.window?.budgetRemaining)}`)}
+    <fieldset><legend>Operazione</legend>
       <div class="grid">
-        ${select('o-kind', 'Type', [['transfer', 'Transfer'], ['free', 'Free agent'], ['loanIn', 'Loan in'], ['promotion', 'Academy promotion']], 'transfer')}
-        ${field('o-fee', 'Fee (£)', '', 'type="number" min="0" inputmode="numeric"')}
-        ${field('o-years', 'Contract length (years)', '', 'type="number" min="1" max="5" inputmode="numeric"')}
+        ${select('o-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata'], ['promotion', "Promozione dall'Academy"]], 'transfer')}
+        ${field('o-fee', 'Costo del cartellino (£)', '', 'type="number" min="0" inputmode="numeric"')}
+        ${field('o-years', 'Anni di contratto', '', 'type="number" min="1" max="5" inputmode="numeric"')}
       </div>
-      ${check('o-marquee', "Marquee signing: wage above the cap, with the DoF's explicit approval")}
+      <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="o-marquee" style="width:22px;min-height:22px"> Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS</label>
     </fieldset>
     ${playerFields({}, 'signing')}
-    <fieldset><legend>Checks</legend><ul class="checks" id="checks"></ul></fieldset>
+    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
-    <div class="foot"><span class="note">A signing that breaks a rule is not recorded.</span><button type="submit" class="main"${dis()}>Record the signing</button></div>`,
-  saveSigning, () => showChecks(...signingCheck()));
+    <div class="foot"><span class="note">Gli acquisti con un vincolo violato non si registrano.</span><button type="submit" class="main"${dis()}>Registra l'acquisto</button></div>`,
+  saveSigning, (f) => showChecks(...signingCheck()));
 }
 
 function readOp() {
@@ -627,7 +599,7 @@ function signingCheck() {
   const res = R.validateSigning(st, { player: { ...p, age: p.age ?? 0 }, fee: op.fee, wage: p.wage ?? 0, years: p.loan ? null : op.years, marquee: op.marquee });
   const extra = [];
   if (op.kind === 'promotion' && p.age != null) extra.push(...R.validatePromotion({ age: p.age }).violations);
-  if (!p.loan && op.years == null) extra.push({ rule: 'contract.missing', severity: 'error', message: 'Set the contract length.' });
+  if (!p.loan && op.years == null) extra.push({ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di contratto.' });
   return [res, extra];
 }
 
@@ -635,14 +607,14 @@ async function saveSigning() {
   const c = S.career;
   const p = readPlayer();
   const op = readOp();
-  if (!p.name || p.age == null) { toast('Name and age are required.'); return; }
+  if (!p.name || p.age == null) { toast('Servono almeno nome ed età.'); return; }
   const [res, extra] = signingCheck();
   const all = { ok: res.ok && !extra.some((v) => v.severity === 'error'), violations: [...res.violations, ...extra] };
-  if (!all.ok) { toast('Some rules are broken: fix the deal before recording it.'); return; }
+  if (!all.ok) { toast('Ci sono vincoli violati: correggi l\'operazione prima di registrarla.'); return; }
   const rat = readRationale();
-  if (!rat.reasons.length) { toast('Write at least one reason: why this player?'); return; }
+  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questo giocatore?'); return; }
   const missing = R.missingJustifications(all, rat);
-  if (missing.length) { toast(`A "despite" is missing for: ${missing.map((m) => m.message).join(' ')}`); return; }
+  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message.replace(/^Indicazione: /, '')).join(' ')}`); return; }
   if (!rat.short) composeShort(p.name);
   rat.short = val('short');
   const top = R.highestWage(active());
@@ -663,39 +635,40 @@ async function saveSigning() {
       season: { marqueeUsed: (c.season?.marqueeUsed ?? 0) + (usedMarquee ? 1 : 0) },
     });
     await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee });
-  }, `${p.name}: signing recorded.`);
+  }, `${p.name}: acquisto registrato.`);
   if (ok) closeDialog();
 }
 
 // ---------- decisions on a player: renewal, sale, release, loan out, return ----------
 
 function decisionForm(p) {
+  const c = S.career;
   if (p.status === 'loanedOut') {
-    openDialog(`${head(`${p.name}: return from loan`)}<p>The player comes back into the squad.</p><div class="foot"><span></span><button type="submit" class="main"${dis()}>Confirm the return</button></div>`, async () => {
+    openDialog(`${head(`${p.name}: rientro dal prestito`)}<p>Il giocatore torna in rosa.</p><div class="foot"><span></span><button type="submit" class="main"${dis()}>Conferma il rientro</button></div>`, async () => {
       const ok = await run(async () => {
         await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update({ status: 'active', exit: null });
-        await addEvent({ type: 'decision', kind: 'return', playerId: p.id, playerName: p.name, short: 'Back from loan' });
-      }, `${p.name} is back.`);
+        await addEvent({ type: 'decision', kind: 'return', playerId: p.id, playerName: p.name, short: 'Rientro dal prestito' });
+      }, `${p.name} è rientrato.`);
       if (ok) closeDialog();
     });
     return;
   }
-  openDialog(`${head(`Decision on ${p.name}`, `${p.position ?? ''} · age ${p.age} · OVR ${p.ovr ?? '–'} · ${money(p.wage)} a week · contract until ${p.contractUntil ?? '–'}`)}
-    ${historyBlock(p) || '<p class="note">No rationale recorded: he was already in the squad.</p>'}
-    <fieldset><legend>Decision</legend>
+  openDialog(`${head(`Decisione su ${p.name}`, `${p.position} · ${p.age} anni · OVR ${p.ovr ?? '–'} · ${money(p.wage)} a settimana · contratto fino al ${p.contractUntil ?? '–'}`)}
+    ${historyBlock(p) || '<p class="note">Nessuna motivazione registrata: era già in rosa.</p>'}
+    <fieldset><legend>Decisione</legend>
       <div class="grid">
-        ${select('d-kind', 'Type', [['renewal', 'Renewal'], ['sale', 'Sale'], ['release', 'Release'], ['loanOut', 'Loan out']], 'renewal')}
-        <div data-for="renewal">${field('d-years', 'Renewal length (years)', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
-        <div data-for="renewal">${field('d-wage', 'New weekly wage (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="sale">${field('d-fee', 'Fee received (£)', '', 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="sale">${field('d-sellon', 'Sell-on clause (%)', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
-        <div data-for="sale loanOut">${field('d-club', 'Destination club', '')}</div>
+        ${select('d-kind', 'Tipo', [['renewal', 'Rinnovo'], ['sale', 'Cessione'], ['release', 'Svincolo'], ['loanOut', 'Prestito in uscita']], 'renewal')}
+        <div data-for="renewal">${field('d-years', 'Anni di rinnovo', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
+        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-fee', 'Incasso (£)', '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
+        <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', '')}</div>
       </div>
     </fieldset>
-    <fieldset><legend>Checks</legend><ul class="checks" id="checks"></ul></fieldset>
+    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
-    <p class="note" style="margin:0">If there were rationales, also say whether the original reasons still hold.</p>
-    <div class="foot"><span></span><button type="submit" class="main"${dis()}>Record the decision</button></div>`,
+    <p class="note" style="margin:0">Se c'erano motivazioni, di' anche se le ragioni originali valgono ancora.</p>
+    <div class="foot"><span></span><button type="submit" class="main"${dis()}>Registra la decisione</button></div>`,
   () => saveDecision(p), () => { toggleKind(); showChecks(decisionCheck(p)); });
   dlg.dataset.player = p.name;
 }
@@ -711,7 +684,7 @@ function decisionCheck(p) {
     const years = num(val('d-years'));
     const others = active().filter((x) => x.id !== p.id);
     const v = [
-      ...(years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Set the renewal length.' }] : R.validateContract({ age: p.age, years }).violations),
+      ...(years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di rinnovo.' }] : R.validateContract({ age: p.age, years }).violations),
       ...R.validateWage({ wage: num(val('d-wage')) ?? p.wage ?? 0 }, clubState(others)).violations,
     ];
     return { ok: !v.some((x) => x.severity === 'error'), violations: v };
@@ -724,11 +697,11 @@ async function saveDecision(p) {
   const c = S.career;
   const k = val('d-kind');
   const res = decisionCheck(p);
-  if (!res.ok) { toast('Some rules are broken: fix the decision before recording it.'); return; }
+  if (!res.ok) { toast('Ci sono vincoli violati: correggi la decisione prima di registrarla.'); return; }
   const rat = readRationale();
-  if (!rat.reasons.length) { toast('Write at least one reason: why this decision?'); return; }
+  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questa decisione?'); return; }
   const missing = R.missingJustifications(res, rat);
-  if (missing.length) { toast(`A "despite" is missing for: ${missing.map((m) => m.message).join(' ')}`); return; }
+  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message).join(' ')}`); return; }
   if (!rat.short) composeShort(p.name);
   rat.short = val('short');
   const now = Date.now();
@@ -746,32 +719,33 @@ async function saveDecision(p) {
     await ref.update(clean(patch));
     if (fee) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) + fee } });
     await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee });
-  }, `${p.name}: ${KIND[k].toLowerCase()} recorded.`);
+  }, `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
   if (ok) closeDialog();
 }
 
 // ---------- import: CSV file or pasted table ----------
 
-// Header aliases, English and Italian, compared after norm() (lower case, no accents).
+const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const HEADERS = {
-  name: ['name', 'player', 'nome', 'giocatore'], position: ['position', 'pos', 'ruolo', 'posizione'],
-  altPositions: ['alternative positions', 'alt positions', 'alt', 'ruoli alternativi', 'altri ruoli'], age: ['age', 'eta'],
-  ovr: ['ovr', 'overall', 'val'], potential: ['potential', 'pot', 'potenziale'],
-  nationality: ['nationality', 'nation', 'nat', 'naz', 'nazionalita'], wage: ['wage', 'weekly wage', 'ingaggio', 'stipendio'],
-  value: ['value', 'market value', 'valore', 'valore di mercato'], contractUntil: ['contract', 'contract until', 'contratto', 'scadenza'],
-  height: ['height', 'altezza'], foot: ['foot', 'preferred foot', 'piede'],
+  name: ['nome', 'giocatore', 'name', 'player'], position: ['ruolo', 'pos', 'posizione', 'position'],
+  altPositions: ['ruoli alternativi', 'altri ruoli', 'alt', 'alternative positions'], age: ['eta', 'age'],
+  ovr: ['ovr', 'overall', 'val'], potential: ['pot', 'potenziale', 'potential'],
+  nationality: ['naz', 'nazionalita', 'nation', 'nationality'], wage: ['ingaggio', 'stipendio', 'wage'],
+  value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'],
+  height: ['altezza', 'height'], foot: ['piede', 'foot'],
 };
+const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(EN_ATTR).map(([en, it]) => [norm(en), it])), ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])) };
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
-const CSV_TEMPLATE = 'Name;Position;Alternative positions;Age;OVR;Potential;Nationality;Wage;Value;Contract;Height;Foot;Sprint Speed;Strength;Short Passing;Finishing\nJohn Smith;CB;CDM;27;67;70;ENG;6500;900000;2029;188;Right;68;74;71;40';
-const GPT_PROMPT = `From the images I send you (EA SPORTS FC 26 squad or player screenshots), extract every player's data and give me ONLY a CSV, with no other text, using a semicolon as separator and exactly this header:
-Name;Position;Alternative positions;Age;OVR;Potential;Nationality;Wage;Value;Contract;Height;Foot
-Rules:
-- Position as FC codes: GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LM, RM, LW, RW, ST, CF.
-- Nationality as a three-letter code: ENG, SCO, WAL, NIR, IRL, NED, FRA…
-- Weekly wage and value as whole numbers in pounds, no symbols (e.g. 6500, 900000).
-- Contract: the expiry year only (e.g. 2029). Height in centimetres (e.g. 188). Foot: Right or Left.
-- If the screenshots show attributes, add one column for each, named as in FC (e.g. Sprint Speed;Strength;Short Passing;Finishing), with the number.
-- If a value can't be read, leave the cell empty: do not guess it.`;
+const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede;Velocità;Forza;Passaggio corto;Finalizzazione\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2029;188;Destro;68;74;71;40';
+const GPT_PROMPT = `Dalle immagini che ti mando (schermate della rosa o dei giocatori di EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede
+Regole:
+- Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
+- Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
+- Ingaggio settimanale e Valore come numeri interi in sterline, senza simboli (es. 6500, 900000).
+- Contratto: solo l'anno di scadenza (es. 2029). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
+- Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con il nome italiano (es. Velocità;Forza;Passaggio corto;Finalizzazione) e il valore numerico.
+- Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
 
 function splitCSV(text) {
   text = String(text ?? '').replace(/^﻿/, '');
@@ -812,7 +786,10 @@ function parseHeight(s) {
   if (Number.isNaN(h)) return null;
   return Math.round(h < 3 ? h * 100 : h);
 }
+const parsePos = (s) => { const p = String(s ?? '').trim().toUpperCase(); return POSITIONS.includes(p) ? p : (EN_POS[p] ?? p); };
+
 const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function parseTable(text) {
   const rows = splitCSV(text);
@@ -832,33 +809,33 @@ function parseTable(text) {
     // Only the fields the file actually has: an update must never blank a value the file leaves out.
     return dropEmpty({
       name: o.name ?? '', position: o.position ? parsePos(o.position) : undefined,
-      altPositions: o.altPositions ? String(o.altPositions).split(/[,/ ]+/).filter(Boolean).map(parsePos).join(', ') : undefined,
+      altPositions: o.altPositions ? String(o.altPositions).split(/[,/ ]+/).map(parsePos).filter(Boolean).join(', ') : undefined,
       age: parseInt10(o.age), ovr: parseInt10(o.ovr), potential: parseInt10(o.potential),
       nationality: o.nationality ? String(o.nationality).trim().toUpperCase() : undefined,
       wage: parseMoney(o.wage), value: parseMoney(o.value), contractUntil: parseYear(o.contractUntil),
-      height: parseHeight(o.height), foot: o.foot ? parseFoot(o.foot) : undefined,
+      height: parseHeight(o.height), foot: o.foot ? (/^(sin|left|s$|l$)/i.test(o.foot) ? 'Sinistro' : 'Destro') : undefined,
       attributes,
     });
   }).filter((p) => p.name && p.age != null);
 }
 
 async function copyText(text, okMsg) {
-  try { await navigator.clipboard.writeText(text); toast(okMsg); } catch { toast("Couldn't copy: select the text and copy it by hand."); }
+  try { await navigator.clipboard.writeText(text); toast(okMsg); } catch { toast('Copia non riuscita: seleziona il testo e copialo a mano.'); }
 }
 
 function importForm() {
   const existing = new Map(active().map((p) => [norm(p.name), p]));
-  openDialog(`${head('Import the squad', 'From a CSV file, or by pasting rows copied from a spreadsheet.')}
-    <label for="t-file">CSV file<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
-    <label for="t-text">Or paste the rows<textarea id="t-text" rows="7" placeholder="${esc(CSV_TEMPLATE)}"></textarea></label>
-    <p class="note" style="margin:0">Separator: semicolon, comma or tab. With a header row the column order is free, and columns named after an attribute (e.g. Short Passing) go into the player card. Italian headers and positions work too.</p>
+  openDialog(`${head('Importa la rosa', 'Da un file CSV, o incollando righe copiate da un foglio di calcolo.')}
+    <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
+    <label for="t-text">Oppure incolla le righe<textarea id="t-text" rows="7" placeholder="${esc(CSV_TEMPLATE)}"></textarea></label>
+    <p class="note" style="margin:0">Separatore: punto e virgola, virgola o tabulazione. Con l'intestazione l'ordine delle colonne è libero e le colonne con il nome di un attributo (es. Passaggio corto) finiscono nella scheda. Ruoli anche in inglese (CB, ST…).</p>
     <div class="row">
-      <button type="button" class="quiet" data-act="copy-template">Copy the CSV template</button>
-      <button type="button" class="quiet" data-act="copy-gpt">Copy the instructions for ChatGPT</button>
+      <button type="button" class="quiet" data-act="copy-template">Copia il modello CSV</button>
+      <button type="button" class="quiet" data-act="copy-gpt">Copia le istruzioni per ChatGPT</button>
     </div>
-    ${check('t-update', 'Update players already in the squad with the same name (OVR, wage, attributes…) instead of skipping them', true)}
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="t-update" style="width:22px;min-height:22px" checked> Aggiorna i giocatori già in rosa con lo stesso nome (OVR, ingaggio, attributi…), invece di saltarli</label>
     <div id="t-prev"></div>
-    <div class="foot"><span class="note">Check the preview: one misread OVR skews every calculation.</span><button type="submit" class="main" id="t-go" disabled>Import</button></div>`,
+    <div class="foot"><span class="note">Controlla l'anteprima: un OVR letto male falsa tutti i calcoli.</span><button type="submit" class="main" id="t-go" disabled>Importa</button></div>`,
   async () => {
     const list = parseTable(val('t-text'));
     if (!list.length || readOnly()) return;
@@ -870,7 +847,7 @@ function importForm() {
     let skipped = 0;
     const ok = await run(async () => {
       for (const [i, p] of list.entries()) {
-        go.textContent = `Importing ${i + 1} of ${list.length}…`;
+        go.textContent = `Importo ${i + 1} di ${list.length}…`;
         const old = existing.get(norm(p.name));
         if (old && !update) { skipped++; continue; }
         if (old) {
@@ -883,7 +860,7 @@ function importForm() {
       }
     });
     if (ok) {
-      toast([added && `${plural(added, 'player', 'players')} added`, updated && `${updated} updated`, skipped && `${skipped} skipped (already in the squad)`].filter(Boolean).join(', ') + '.');
+      toast([added && plural(added, 'aggiunto', 'aggiunti'), updated && plural(updated, 'aggiornato', 'aggiornati'), skipped && `${plural(skipped, 'saltato', 'saltati')} perché già in rosa`].filter(Boolean).join(', ') + '.');
       closeDialog();
     }
   },
@@ -895,16 +872,16 @@ function importForm() {
     const nNew = list.filter((p) => !isOld(p)).length;
     const nOld = list.length - nNew;
     go.disabled = !list.length || readOnly() || (!update && !nNew);
-    go.textContent = list.length ? `Import ${plural(update ? list.length : nNew, 'player', 'players')}` : 'Import';
+    go.textContent = list.length ? `Importa ${update ? list.length : nNew} giocatori` : 'Importa';
     $('#t-prev').innerHTML = list.length
-      ? `<p class="note" style="margin:0 0 6px">${nNew} new${nOld ? `, ${nOld} already in the squad (${update ? 'only the fields in the file are updated' : 'skipped'})` : ''}.</p>
-        <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Pos</th><th>Age</th><th>OVR / POT</th><th>Nat</th><th>Wage</th><th>Contract</th><th>Attributes</th></tr></thead><tbody>${list.slice(0, 12).map((p) => `<tr><td>${esc(p.name)}${isOld(p) ? '<span class="tag">in squad</span>' : ''}</td><td>${esc(p.position ?? '')}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td><td>${esc(p.nationality ?? '')}</td><td>${money(p.wage)}</td><td>${esc(p.contractUntil ?? '')}</td><td>${Object.keys(p.attributes ?? {}).length || ''}</td></tr>`).join('')}</tbody></table></div>${list.length > 12 ? `<p class="note">…and ${list.length - 12} more.</p>` : ''}`
-      : (val('t-text') ? '<p class="note">No valid rows: each needs at least a name and an age.</p>' : '');
+      ? `<p class="note" style="margin:0 0 6px">${plural(nNew, 'nuovo', 'nuovi')}${nOld ? `, ${nOld} già in rosa (${update ? 'aggiorno solo i campi presenti nel file' : 'li salto'})` : ''}.</p>
+        <div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Naz</th><th>Ingaggio</th><th>Contratto</th><th>Attributi</th></tr></thead><tbody>${list.slice(0, 12).map((p) => `<tr><td>${esc(p.name)}${isOld(p) ? '<span class="tag">già in rosa</span>' : ''}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td><td>${esc(p.nationality ?? '')}</td><td>${money(p.wage)}</td><td>${esc(p.contractUntil ?? '')}</td><td>${Object.keys(p.attributes ?? {}).length || ''}</td></tr>`).join('')}</tbody></table></div>${list.length > 12 ? `<p class="note">…e altri ${list.length - 12}.</p>` : ''}`
+      : (val('t-text') ? '<p class="note">Nessuna riga valida: servono almeno nome ed età.</p>' : '');
   });
   $('#t-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 1_000_000) { toast('File too large: a squad CSV is a few KB.'); return; }
+    if (file.size > 1_000_000) { toast('File troppo grande: un CSV della rosa pesa pochi KB.'); return; }
     $('#t-text').value = await file.text();
     onInput?.($('#f'));
   });
@@ -921,14 +898,14 @@ const ACTIONS = {
   'add-squad': () => squadForm(null),
   signing: () => signingForm(),
   paste: () => importForm(),
-  'copy-template': () => copyText(CSV_TEMPLATE, 'CSV template copied.'),
-  'copy-gpt': () => copyText(GPT_PROMPT, 'Instructions copied: paste them into ChatGPT with the screenshots.'),
+  'copy-template': () => copyText(CSV_TEMPLATE, 'Modello CSV copiato.'),
+  'copy-gpt': () => copyText(GPT_PROMPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate.'),
   player: (b) => { const p = player(b.dataset.id); if (p) squadForm(p); },
   decide: (b) => { const p = player(b.dataset.id); if (p) decisionForm(p); },
   delete: async (b) => {
-    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirm: delete the card'; return; }
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: elimina la scheda'; return; }
     const p = player(b.dataset.id);
-    if (p && await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).delete(), `${p.name} deleted.`)) closeDialog();
+    if (p && await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).delete(), `${p.name} eliminato.`)) closeDialog();
   },
   'del-line': (b) => { b.closest('.line').remove(); onInput?.($('#f')); },
   'add-attr': () => $('#attrs').insertAdjacentHTML('beforeend', attrLine()),

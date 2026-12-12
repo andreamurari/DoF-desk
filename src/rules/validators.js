@@ -20,14 +20,13 @@ const err = (rule, message, data) => ({ rule, severity: 'error', message, data }
 const warn = (rule, message, data) => ({ rule, severity: 'warning', message, data });
 const result = (violations) => ({ ok: !violations.some((v) => v.severity === 'error'), violations });
 const merge = (...results) => result(results.flatMap((r) => r.violations));
-const gbp = (n) => '£' + Math.round(n ?? 0).toLocaleString('en-GB');
 
 export function createRules(rulebook) {
   const g = rulebook.general;
 
   function division(id) {
     const d = rulebook.divisions[id];
-    if (!d) throw new Error(`Unknown division: ${id}`);
+    if (!d) throw new Error(`Categoria sconosciuta: ${id}`);
     return d;
   }
 
@@ -35,7 +34,7 @@ export function createRules(rulebook) {
   function divisionAbove(id, offset) {
     const order = rulebook.divisionOrder;
     const i = order.indexOf(id);
-    if (i < 0) throw new Error(`Unknown division: ${id}`);
+    if (i < 0) throw new Error(`Categoria sconosciuta: ${id}`);
     return order[Math.min(i + offset, order.length - 1)];
   }
 
@@ -53,7 +52,7 @@ export function createRules(rulebook) {
     const max = maxContractYears(age);
     return result(
       years > max
-        ? [err('contract.length', `At ${age} a contract can run for at most ${max} ${max === 1 ? 'year' : 'years'} (${years} proposed).`, { age, years, max })]
+        ? [err('contract.length', `A ${age} anni il contratto può durare al massimo ${max} ${max === 1 ? 'anno' : 'anni'} (proposti ${years}).`, { age, years, max })]
         : []
     );
   }
@@ -64,7 +63,7 @@ export function createRules(rulebook) {
     return players.reduce((m, p) => Math.max(m, p.wage ?? 0), 0);
   }
 
-  /** marquee: true when the DoF explicitly approves this signing as the season's marquee signing. */
+  /** marquee: true when the DoF explicitly approves this signing as the season's "colpo". */
   function validateWage({ wage }, state, { marquee = false } = {}) {
     const top = highestWage(state.players);
     const cap = top * g.wageCap.multipleOfHighestWage;
@@ -72,15 +71,15 @@ export function createRules(rulebook) {
     if (top > 0 && wage > cap) {
       const used = state.season?.marqueeUsed ?? 0;
       if (!marquee) {
-        v.push(err('wage.cap', `The wage (${gbp(wage)}) is more than twice the squad's highest (cap ${gbp(cap)}). It needs the DoF's explicit approval as the season's marquee signing.`, { wage, cap, top }));
+        v.push(err('wage.cap', `L'ingaggio (${wage}) supera il doppio del più alto in rosa (tetto ${cap}). Serve l'ok esplicito del DS per un colpo stagionale.`, { wage, cap, top }));
       } else if (used >= g.wageCap.marqueeOverridePerSeason) {
-        v.push(err('wage.marqueeUsed', `The season's marquee signing has already been used: the wage (${gbp(wage)}) cannot exceed the cap of ${gbp(cap)}.`, { wage, cap, used }));
+        v.push(err('wage.marqueeUsed', `Il colpo stagionale è già stato usato: l'ingaggio (${wage}) non può superare il tetto di ${cap}.`, { wage, cap, used }));
       }
     }
     if (state.wageBudget != null) {
       const bill = state.players.reduce((s, p) => s + (p.wage ?? 0), 0);
       if (bill + wage > state.wageBudget) {
-        v.push(err('wage.budget', `With this wage the wage bill (${gbp(bill + wage)}) goes over the wage budget (${gbp(state.wageBudget)}).`, { bill, wage, budget: state.wageBudget }));
+        v.push(err('wage.budget', `Con questo ingaggio il monte ingaggi (${bill + wage}) supera il budget (${state.wageBudget}).`, { bill, wage, budget: state.wageBudget }));
       }
     }
     return result(v);
@@ -92,7 +91,7 @@ export function createRules(rulebook) {
     const left = state.window?.budgetRemaining;
     return result(
       left != null && fee > left
-        ? [err('budget.fee', `The fee (${gbp(fee)}) is more than the remaining transfer budget (${gbp(left)}).`, { fee, left })]
+        ? [err('budget.fee', `Il costo del cartellino (${fee}) supera il budget residuo (${left}).`, { fee, left })]
         : []
     );
   }
@@ -103,27 +102,27 @@ export function createRules(rulebook) {
     const rules = division(state.division).loansIn;
     const v = [];
     if (!rules.allowed) {
-      v.push(err('loan.notAllowed', `No incoming loans in the ${division(state.division).name}.`));
+      v.push(err('loan.notAllowed', `In ${division(state.division).name} non si prendono giocatori in prestito.`));
       return result(v);
     }
     const loans = state.players.filter((p) => p.loan);
     if (loans.length + 1 > g.loansIn.maxInSquad) {
-      v.push(err('loan.max', `At most ${g.loansIn.maxInSquad} loan players in the squad (already ${loans.length}).`, { current: loans.length }));
+      v.push(err('loan.max', `Massimo ${g.loansIn.maxInSquad} giocatori in prestito in rosa (già ${loans.length}).`, { current: loans.length }));
     }
     const club = player.loan?.parentClub;
     const sameClub = loans.filter((p) => p.loan.parentClub === club).length;
     if (club && sameClub + 1 > g.loansIn.maxFromSameClub) {
-      v.push(err('loan.sameClub', `At most ${g.loansIn.maxFromSameClub} loans from the same club (${club}: already ${sameClub}).`, { club, current: sameClub }));
+      v.push(err('loan.sameClub', `Massimo ${g.loansIn.maxFromSameClub} prestiti dallo stesso club (${club}: già ${sameClub}).`, { club, current: sameClub }));
     }
     if (rules.minAge != null && player.age < rules.minAge) {
-      v.push(err('loan.age', `In this division incoming loans start at age ${rules.minAge} (${player.age}).`, { age: player.age }));
+      v.push(err('loan.age', `In questa categoria i prestiti in entrata partono dai ${rules.minAge} anni (${player.age}).`, { age: player.age }));
     }
     if (rules.maxAge != null && player.age > rules.maxAge) {
-      v.push(err('loan.age', `In this division incoming loans go up to age ${rules.maxAge} (${player.age}).`, { age: player.age }));
+      v.push(err('loan.age', `In questa categoria i prestiti in entrata arrivano fino a ${rules.maxAge} anni (${player.age}).`, { age: player.age }));
     }
     const from = player.loan?.parentDivision;
     if (from && rules.fromDivisions && !rules.fromDivisions.includes(from)) {
-      v.push(err('loan.origin', `Loans allowed only from: ${rules.fromDivisions.map((d) => division(d).name).join(', ')}.`, { from }));
+      v.push(err('loan.origin', `Prestiti ammessi solo da: ${rules.fromDivisions.map((d) => division(d).name).join(', ')}.`, { from }));
     }
     return result(v);
   }
@@ -136,7 +135,7 @@ export function createRules(rulebook) {
     const signed = state.window?.foreignersSigned ?? 0;
     return result(
       limit != null && signed + 1 > limit
-        ? [err('foreigners.window', `At most ${limit} ${limit === 1 ? 'player' : 'players'} from outside the UK and Ireland per window (already ${signed}).`, { limit, signed })]
+        ? [err('foreigners.window', `Massimo ${limit} ${limit === 1 ? 'straniero' : 'stranieri'} extra UK/Irlanda per sessione (già ${signed}).`, { limit, signed })]
         : []
     );
   }
@@ -147,7 +146,7 @@ export function createRules(rulebook) {
     const d = division(divisionId);
     if (ovr == null || d.ovr.cap == null || ovr <= d.ovr.cap) return result([]);
     const make = d.ovr.indicative ? warn : err;
-    return result([make('ovr.cap', `OVR ${ovr} is above the ${d.name} cap (${d.ovr.cap}): only for a real bargain.`, { ovr, cap: d.ovr.cap })]);
+    return result([make('ovr.cap', `OVR ${ovr} sopra il cap della ${d.name} (${d.ovr.cap}): ammesso solo se è un'occasione vantaggiosa.`, { ovr, cap: d.ovr.cap })]);
   }
 
   // ---------- Squad composition ----------
@@ -164,14 +163,14 @@ export function createRules(rulebook) {
     const v = [];
     if (ps.length < s.minSize || ps.length > s.maxSize) {
       v.push((closing ? err : warn)('squad.size', closing
-        ? `At window close the squad must have ${s.minSize} to ${s.maxSize} players (now ${ps.length}).`
-        : `The squad has ${ps.length} players: by window close it must be ${s.minSize} to ${s.maxSize}.`, { size: ps.length }));
+        ? `A fine finestra la rosa deve avere tra ${s.minSize} e ${s.maxSize} giocatori (ora ${ps.length}).`
+        : `La rosa ora ha ${ps.length} giocatori: a fine finestra deve stare tra ${s.minSize} e ${s.maxSize}.`, { size: ps.length }));
     }
     const quota = (rule, count, min, label) => {
       if (count >= min) return;
       const strong = closing && count < min * s.strongAlertBelowFraction;
       const make = s.quotasIndicative ? warn : err;
-      const msg = `At least ${min} ${label} (now ${count}).${strong ? ' Far below the guideline: justify it in the window summary.' : ''}`;
+      const msg = `Indicazione: almeno ${min} ${label} (ora ${count}).${strong ? ' Molto sotto la soglia: va motivato nel riassunto della finestra.' : ''}`;
       const viol = make(rule, msg, { count, min });
       if (strong) viol.strong = true;
       v.push(viol);
@@ -180,13 +179,13 @@ export function createRules(rulebook) {
     quota('squad.experienced', ps.filter((p) => isExperienced(p.age)).length, s.minExperienced, `over ${s.experiencedMinAge}`);
     const loans = ps.filter((p) => p.loan);
     if (loans.length > g.loansIn.maxInSquad) {
-      v.push(err('loan.max', `At most ${g.loansIn.maxInSquad} loan players in the squad (now ${loans.length}).`, { current: loans.length }));
+      v.push(err('loan.max', `Massimo ${g.loansIn.maxInSquad} giocatori in prestito in rosa (ora ${loans.length}).`, { current: loans.length }));
     }
     const byClub = {};
     for (const p of loans) byClub[p.loan.parentClub] = (byClub[p.loan.parentClub] ?? 0) + 1;
     for (const [club, n] of Object.entries(byClub)) {
       if (n > g.loansIn.maxFromSameClub) {
-        v.push(err('loan.sameClub', `At most ${g.loansIn.maxFromSameClub} loans from the same club (${club}: ${n}).`, { club, current: n }));
+        v.push(err('loan.sameClub', `Massimo ${g.loansIn.maxFromSameClub} prestiti dallo stesso club (${club}: ${n}).`, { club, current: n }));
       }
     }
     return result(v);
@@ -210,7 +209,7 @@ export function createRules(rulebook) {
     else if (years != null) checks.push(validateContract({ age: player.age, years }));
     const size = state.players.length + 1;
     if (size > g.squad.maxSize) {
-      checks.push(result([warn('squad.size', `After this signing the squad goes up to ${size}: by window close it must be back to ${g.squad.maxSize} at most.`, { size })]));
+      checks.push(result([warn('squad.size', `Dopo l'acquisto la rosa sale a ${size}: a fine finestra deve tornare a massimo ${g.squad.maxSize}.`, { size })]));
     }
     return merge(...checks);
   }
@@ -258,7 +257,7 @@ export function createRules(rulebook) {
     if (age > r.maxAge) return result([]);
     const { min, max } = r.sellOnPercent;
     if (sellOnPercent == null || sellOnPercent < min || sellOnPercent > max) {
-      return result([warn('sale.sellOn', `For a young player (${age}) ask for a sell-on clause of ${min}% to ${max}%.`, { age, sellOnPercent })]);
+      return result([warn('sale.sellOn', `Per un giovane (${age} anni) va chiesta una percentuale sulla futura rivendita tra il ${min}% e il ${max}%.`, { age, sellOnPercent })]);
     }
     return result([]);
   }
@@ -281,17 +280,17 @@ export function createRules(rulebook) {
     const limit = academyLimit(prospect.age, divisionId);
     const v = [];
     if (prospect.potentialMax >= rulebook.academy.absoluteRejectMaxPotential) {
-      v.push(err('academy.absolute', `Maximum potential ${prospect.potentialMax}: rejected outright (absolute filter ${rulebook.academy.absoluteRejectMaxPotential}).`, { potentialMax: prospect.potentialMax }));
+      v.push(err('academy.absolute', `Potenziale massimo ${prospect.potentialMax}: scarto immediato (filtro assoluto ${rulebook.academy.absoluteRejectMaxPotential}).`, { potentialMax: prospect.potentialMax }));
     }
     if (limit != null && avg > limit) {
-      v.push(err('academy.limit', `Average potential ${avg} is above the limit for a ${prospect.age}-year-old (${limit}).`, { avg, limit }));
+      v.push(err('academy.limit', `Media del potenziale ${avg} oltre il limite per un ${prospect.age}enne (${limit}).`, { avg, limit }));
     }
     return { ...result(v), avg, limit };
   }
 
   function validatePromotion({ age }) {
     const min = rulebook.academy.promotionMinAge;
-    return result(age < min ? [err('academy.promotion', `Promotion to the first team only from age ${min} (${age}).`, { age })] : []);
+    return result(age < min ? [err('academy.promotion', `Promozione in prima squadra solo dai ${min} anni (${age}).`, { age })] : []);
   }
 
   // ---------- Staff ----------
@@ -300,11 +299,11 @@ export function createRules(rulebook) {
     const d = division(divisionId);
     const v = [];
     if (scouts.length > d.scouts.max) {
-      v.push(err('staff.scouts', `In the ${d.name} at most ${d.scouts.max} ${d.scouts.max === 1 ? 'scout' : 'scouts'} (now ${scouts.length}).`, { count: scouts.length }));
+      v.push(err('staff.scouts', `In ${d.name} al massimo ${d.scouts.max} ${d.scouts.max === 1 ? 'osservatore' : 'osservatori'} (ora ${scouts.length}).`, { count: scouts.length }));
     }
     for (const s of scouts) {
       if (s.stars > d.scouts.maxStars) {
-        v.push(err('staff.scoutStars', `Scout ${s.name ?? ''} has ${s.stars} stars: the ${d.name} maximum is ${d.scouts.maxStars}.`.replace('  ', ' '), { stars: s.stars }));
+        v.push(err('staff.scoutStars', `Osservatore ${s.name ?? ''} da ${s.stars} stelle: in ${d.name} il massimo è ${d.scouts.maxStars}.`.replace('  ', ' '), { stars: s.stars }));
       }
     }
     return result(v);
@@ -315,12 +314,12 @@ export function createRules(rulebook) {
     const d = division(divisionId);
     const v = [];
     if (slots != null && coaches.length > slots) {
-      v.push(err('staff.slots', `Coach slots available this season: ${slots} (now ${coaches.length}).`, { count: coaches.length, slots }));
+      v.push(err('staff.slots', `Slot preparatori disponibili quest'anno: ${slots} (ora ${coaches.length}).`, { count: coaches.length, slots }));
     }
     if (d.coachesMaxStars != null) {
       for (const c of coaches) {
         if (c.stars > d.coachesMaxStars) {
-          v.push(err('staff.coachStars', `Coach ${c.name ?? ''} has ${c.stars} stars: the ${d.name} maximum is ${d.coachesMaxStars}.`.replace('  ', ' '), { stars: c.stars }));
+          v.push(err('staff.coachStars', `Preparatore ${c.name ?? ''} da ${c.stars} stelle: in ${d.name} il massimo è ${d.coachesMaxStars}.`.replace('  ', ' '), { stars: c.stars }));
         }
       }
     }

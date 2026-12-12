@@ -1,0 +1,57 @@
+# DoF Desk
+
+An AI Director of Football for hardcore, realistic FC 26 career mode. You're the manager; it runs the transfer budget, contracts and academy — with hard rules enforced in code and judgment left to Claude.
+
+## Why
+
+Career mode is more fun when the board doesn't let you sign whoever you want. DoF Desk started as a long system prompt pasted into a Claude chat: Claude played the club's Director of Football and enforced a strict, realistic rulebook — contract lengths by age, wage caps, loan limits, foreign-player quotas, OVR caps per division, academy thresholds.
+
+It worked, but a chat has a weakness: over a long career the model has to *remember* every number (budget left, highest wage, active loans) and apply every rule from memory. Sooner or later it miscounts or forgets one.
+
+## The principle
+
+> **Hard rules live in code. Judgment lives in the model.**
+
+- **Code** validates everything deterministic: contract length by age, wage cap (max 2× the highest earner), max 5 loans (max 2 from the same club), foreigners per window, squad size and U21/O28 quotas, OVR caps per division, academy filters, staff star limits, remaining budget.
+- **The model** does what needs judgment: spotting squad gaps, ranking candidates, setting prices and negotiation strategies, deciding on incoming offers, assessing academy prospects — and sounding like a real DoF.
+
+Every call to the model starts fresh with a compact, already-validated snapshot of the club, so nothing depends on chat history. Every proposal the model makes passes through the validators before you see it.
+
+## How it runs
+
+DoF Desk is a single HTML/JS page published as a Claude artifact. It uses three platform features:
+
+- **db** — each user has a private space for their careers (not even the owner can read it);
+- **user** — identifies who is using the app;
+- **sample** — calls Claude from the page, with the page's own JavaScript functions exposed as tools.
+
+No backend, no API keys: each user runs the model on their own Claude account.
+
+## Repository layout
+
+```
+artifact/   the artifact pages (currently the phase 0 feasibility test)
+prompt/     the original chat prompt, kept as a reference
+docs/       development plan and notes
+```
+
+## Roadmap
+
+- [ ] **Phase 0 — Feasibility test.** A minimal page that checks platform features, user identity, persistent storage, a Claude call with a tool, and rate limits — run by the owner and by an invited friend.
+- [ ] **Phase 1 — Rules engine.** Rulebook as JSON (one section per division), pure-JS validators returning `{ok, violations[]}`, automated tests run with Node.
+- [ ] **Phase 2 — Data & base UI.** Career setup wizard, squad editor (with table paste), club dashboard with budget, wage bill, quotas and rule warnings.
+- [ ] **Phase 3 — DoF: analysis & budget.** Short new prompt, tools (`get_club_state`, `validate_operation`, `simulate_signing`), structured JSON answers.
+- [ ] **Phase 4 — Negotiations.** Candidate form, ranked shortlist, offer plan (opening bid, max fee, max wage, contract years, sell-on %, walk-away point), post-validation of every proposal.
+- [ ] **Phase 5 — Ongoing management.** Incoming offers, monthly academy report, staff checks.
+- [ ] **Phase 6 — Window close & new season.** Auto-generated window log, season rollover, promotion/relegation, JSON export/import.
+- [ ] **Phase 7 — Beta.** 3–5 users, one full season each.
+
+See [docs/plan.md](docs/plan.md) for the full plan.
+
+## Disclaimer
+
+DoF Desk is a fan-made tool. It is not affiliated with, endorsed by or connected to Electronic Arts. "EA SPORTS FC" and "FC 26" are trademarks of their respective owners and are mentioned only to describe what the tool is for.
+
+## License
+
+[MIT](LICENSE)

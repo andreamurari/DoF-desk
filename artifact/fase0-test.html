@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tranmere DS · test di fattibilità</title>
+<meta name="claude:search" content="Pagina di diagnostica per verificare se un'app di carriera FC 26 con un Direttore Sportivo virtuale può funzionare come artifact. Esegue cinque test in sequenza: funzioni disponibili, riconoscimento dell'utente, salvataggio su database, chiamata a Claude con un tool e una raffica di chiamate per i limiti. Mostra un semaforo per ogni test e un resoconto da copiare.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#1a0f1f;--ink:#fff;--soft:#c9bdd6;--rose:#ff8fa3;--dusk:#8f7aa8;--line:#3a2a44;--ok:#7fe0a8;--warn:#ffd27a;--ko:#ff6b81}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:0 auto;padding:40px 20px 64px}
+h1{font:300 clamp(32px,6vw,52px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 12px}
+h2{font:600 20px/1.2 "Inter Tight",Inter,sans-serif;margin:0}
+p{max-width:68ch;color:var(--soft);margin:0 0 16px}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 20px;border-radius:10px;border:1px solid var(--dusk);background:transparent;color:var(--ink);cursor:pointer}
+button.main{background:var(--rose);border-color:var(--rose);color:#1a0f1f}
+button:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+button:disabled{opacity:.5;cursor:wait}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Il DS può vivere in un artifact?</h1>
+<p>Cinque test per capire se l'app del Direttore Sportivo può funzionare qui. Avviali, poi fai aprire questa stessa pagina a un amico con il suo account Claude e confrontate i resoconti.</p>
+<div style="display:flex;gap:12px;flex-wrap:wrap;margin:24px 0 32px">
+<button class="main" id="all">Esegui tutti i test</button>
+<button id="copy">Copia resoconto</button>
+</div>
+</header>
+
+<style>
+ol{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:16px;align-items:start;padding:20px 0;border-bottom:1px solid var(--line)}
+.dot{width:16px;height:16px;border-radius:50%;margin-top:4px;background:var(--line);border:2px solid var(--dusk)}
+li[data-st=run] .dot{background:var(--dusk);animation:p 1s infinite alternate}
+li[data-st=ok] .dot{background:var(--ok);border-color:var(--ok)}
+li[data-st=warn] .dot{background:var(--warn);border-color:var(--warn)}
+li[data-st=ko] .dot{background:var(--ko);border-color:var(--ko)}
+@keyframes p{to{opacity:.3}}
+.what{color:var(--soft);font-size:15px;margin:4px 0 6px}
+.msg{font-size:15px;color:var(--ink);overflow-wrap:anywhere}
+li button{min-height:44px;padding:0 14px;font-size:15px}
+@media(max-width:560px){li{grid-template-columns:24px minmax(0,1fr)}li button{grid-column:2;justify-self:start}}
+</style>
+<ol id="steps"></ol>
+
+<style>
+.rep{margin-top:40px}
+.rep h2{margin-bottom:8px}
+textarea{width:100%;min-height:220px;margin-top:8px;background:#120a16;color:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px;font:14px/1.5 ui-monospace,Menlo,monospace}
+.note{font-size:13px;color:var(--dusk)}
+</style>
+<section class="rep">
+<h2>Resoconto</h2>
+<p class="note">La rosa usata nel test 4 è inventata, serve solo a far ragionare il DS.</p>
+<textarea id="out" readonly aria-label="Resoconto dei test"></textarea>
+</section>
+</main>
+
+<script>
+{
+const STEPS=[
+ {k:'caps',t:'1 · Funzioni della piattaforma',w:'Database, identità utente e chiamate a Claude sono disponibili in questa vista?'},
+ {k:'id',t:'2 · Riconoscimento utente',w:'La piattaforma sa chi sei? Serve per salvare la tua carriera nello spazio privato.'},
+ {k:'db',t:'3 · Salvataggio',w:'Scrive un documento nel tuo spazio privato e lo rilegge. Riaprendo la pagina il contatore deve crescere.'},
+ {k:'ai',t:'4 · Il DS ragiona e usa un tool',w:'Claude analizza una mini rosa e deve chiamare un validatore della pagina prima di proporre un contratto.'},
+ {k:'burst',t:'5 · Raffica di chiamate',w:'Cinque chiamate brevi in fila, per farsi un\'idea dei limiti di frequenza.'}
+];
+const SQUAD=[
+ {nome:'Portiere A',ruolo:'POR',eta:31,ovr:66,alt:191},
+ {nome:'Difensore B',ruolo:'DC',eta:27,ovr:67,alt:189},
+ {nome:'Difensore C',ruolo:'DC',eta:34,ovr:63,alt:185},
+ {nome:'Esterno D',ruolo:'TD',eta:22,ovr:65,alt:178},
+ {nome:'Mediano E',ruolo:'CDC',eta:29,ovr:68,alt:182},
+ {nome:'Mezzala F',ruolo:'CC',eta:20,ovr:61,alt:180},
+ {nome:'Punta G',ruolo:'ATT',eta:25,ovr:69,alt:180}
+];
+const R={};let db=null,user=null,sample=null,uid=null,capsDone=null;
+const $=s=>document.querySelector(s);
+const now=()=>performance.now();
+const ms=t=>Math.round(now()-t)+' ms';
+const err=e=>e&&e.code?`${e.code}${e.message?': '+e.message:''}`:String((e&&e.message)||e);
+
+$('#steps').innerHTML=STEPS.map(s=>`<li id="s-${s.k}" data-st="idle"><span class="dot" aria-hidden="true"></span><div><h2>${s.t}</h2><p class="what">${s.w}</p><div class="msg">Da eseguire</div></div><button data-k="${s.k}">Esegui</button></li>`).join('');
+
+function set(k,st,msg){
+ R[k]={st,msg};
+ const el=document.getElementById('s-'+k);el.dataset.st=st;el.querySelector('.msg').textContent=msg;report();
+}
+function report(){
+ const lab={ok:'OK',warn:'ATTENZIONE',ko:'KO',run:'in corso',idle:'non eseguito'};
+ const lines=[`Test di fattibilità DS · ${new Date().toLocaleString('it-IT')}`,`Browser: ${navigator.userAgent.slice(0,90)}`,''];
+ for(const s of STEPS){const r=R[s.k];lines.push(`${s.t}: ${r?lab[r.st]:'non eseguito'}${r?' · '+r.msg:''}`)}
+ if(R.aiRaw)lines.push('',`Risposta del DS: ${typeof R.aiRaw==='string'?R.aiRaw:JSON.stringify(R.aiRaw)}`);
+ $('#out').value=lines.join('\n');
+}
+
+async function caps(){
+ set('caps','run','Controllo in corso… (può richiedere fino a un minuto)');
+ if(!window.claude||!claude.use){set('caps','ko','Pagina aperta fuori da Claude: nessuna funzione disponibile');return}
+ const wait=ms=>new Promise(r=>setTimeout(()=>r(null),ms));
+ const get=n=>Promise.race([claude.use(n).catch(()=>null),wait(70000)]);
+ [db,user,sample]=await Promise.all([get('db'),get('user'),get('sample')]);
+ const have={db:!!db,user:!!user,sample:!!sample};
+ const yes=Object.keys(have).filter(k=>have[k]),no=Object.keys(have).filter(k=>!have[k]);
+ set('caps',no.length?(yes.length?'warn':'ko'):'ok',`Disponibili: ${yes.join(', ')||'nessuna'}${no.length?' · mancanti: '+no.join(', '):''}`);
+}
+async function ident(){
+ if(!user){set('id','ko','Utente non riconosciuto: probabilmente non hai fatto il login o non sei tra le persone invitate');return}
+ set('id','run','Chiedo chi sei…');
+ try{
+  uid=await user.id();
+  const own=await user.isOwner().catch(()=>null);
+  const me=await user.me().catch(()=>null);
+  const role=own?'proprietario':me&&me.guest?'ospite invitato':'utente';
+  set('id',uid?'ok':'ko',uid?`Riconosciuto come ${role} · id ${String(uid).slice(0,8)}…`:'Nessun id restituito');
+ }catch(e){set('id','ko',err(e))}
+}
+async function dbt(){
+ if(!db){set('db','ko','Database non disponibile in questa vista');return}
+ if(!uid){set('db','ko','Senza id utente non c\'è uno spazio privato in cui scrivere');return}
+ set('db','run','Scrivo e rileggo…');
+ try{
+  const ref=db.doc(`data/users/${uid}/spike`);const t=now();
+  const s0=await ref.get();const prev=s0.exists?s0.data():null;const n=((prev&&prev.runs)||0)+1;
+  await ref.set({runs:n,last:Date.now()});
+  const s1=await ref.get();const ok=s1.exists&&s1.data().runs===n;
+  set('db',ok?'ok':'ko',ok?`Scrittura e rilettura in ${ms(t)} · esecuzione n. ${n}${n>1?' (i dati della visita precedente ci sono)':''}`:'La rilettura non corrisponde a quanto scritto');
+ }catch(e){set('db','ko',err(e))}
+}
+function parseJ(t){
+ if(!t)return null;const m=String(t).match(/\{[\s\S]*\}/);if(!m)return null;
+ try{return JSON.parse(m[0])}catch{return null}
+}
+async function ai(){
+ if(!sample){set('ai','ko','Chiamate a Claude non disponibili in questa vista');return}
+ set('ai','run','Il DS sta ragionando… (alla prima chiamata Claude ti chiede il consenso)');
+ let used=null;
+ const tools=[{
+  name:'valida_contratto',
+  description:'Verifica se una durata di contratto rispetta le regole del club per l\'età del giocatore. Restituisce ok e la durata massima consentita.',
+  inputSchema:{type:'object',properties:{eta:{type:'number'},anni:{type:'number'}},required:['eta','anni']},
+  execute:({eta,anni})=>{const max=eta<=23?5:eta<=29?3:eta<=33?2:1;used={eta,anni,max};return{ok:anni<=max,max}}
+ }];
+ const prompt=`Sei il Direttore Sportivo del Tranmere Rovers (League One, modulo 5-3-2 contenimento con tre centrali, due tornanti, tre centrocampisti e due punte). Rosa attuale: ${JSON.stringify(SQUAD)}.
+Compito: individua la lacuna più grave della rosa rispetto al modulo e proponi il profilo da acquistare. L'obiettivo ha 27 anni: prima di indicare la durata del contratto chiama il tool valida_contratto e rispetta il risultato.
+Rispondi solo con un oggetto JSON in italiano, senza altro testo: {"lacuna":string,"profilo":string,"anni_contratto":number,"motivo":string}`;
+ const t=now();
+ try{
+  const r=await sample(prompt,{tools,modelTier:'default',cache:false});
+  const j=parseJ(r.text);R.aiRaw=j||r.text;
+  const tool=used?`tool usato (${used.anni} anni proposti, massimo ${used.max})`:'tool NON usato';
+  const model=r.modelApplied?` · modello ${r.modelApplied}`:'';
+  set('ai',j&&used?'ok':'warn',`${ms(t)} · ${tool} · ${j?`lacuna: ${j.lacuna} · contratto: ${j.anni_contratto} anni`:'risposta non in JSON'}${model}`);
+ }catch(e){set('ai','ko',err(e))}
+}
+async function burst(){
+ if(!sample){set('burst','ko','Chiamate a Claude non disponibili in questa vista');return}
+ set('burst','run','Chiamata 1 di 5…');
+ let ok=0,limit=0,fail=0;const times=[];
+ for(let i=0;i<5;i++){
+  set('burst','run',`Chiamata ${i+1} di 5…`);
+  const t=now();
+  try{await sample(`Rispondi solo con il numero ${i+1}.`,{modelTier:'quick',cache:false});ok++;times.push(now()-t)}
+  catch(e){if(e&&e.code==='rate_limited'){limit=i+1;break}fail++;if(e&&e.code==='not_granted')break}
+ }
+ const avg=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length)+' ms':'n.d.';
+ set('burst',limit||fail?'warn':'ok',`${ok}/5 riuscite · tempo medio ${avg}${limit?` · limite raggiunto alla chiamata ${limit}`:''}${fail?` · ${fail} errori`:''}`);
+}
+const RUN={caps,id:ident,db:dbt,ai,burst};
+async function ensureCaps(){if(!capsDone)capsDone=caps();await capsDone}
+async function runOne(k){
+ if(k==='caps'){capsDone=caps();await capsDone;return}
+ await ensureCaps();
+ if((k==='db')&&!uid)await ident();
+ await RUN[k]();
+}
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.id==='copy'){
+  try{await navigator.clipboard.writeText($('#out').value);b.textContent='Copiato'}
+  catch{$('#out').select();b.textContent='Seleziona e copia'}
+  setTimeout(()=>b.textContent='Copia resoconto',2000);return;
+ }
+ const all=[...document.querySelectorAll('button')].filter(x=>x.id!=='copy');
+ all.forEach(x=>x.disabled=true);
+ try{
+  if(b.id==='all'){capsDone=caps();await capsDone;await ident();await dbt();await ai();await burst()}
+  else if(b.dataset.k)await runOne(b.dataset.k);
+ }finally{all.forEach(x=>x.disabled=false)}
+});
+report();
+ensureCaps().then(()=>user&&ident());
+}
+</script>
+</body>
+</html>

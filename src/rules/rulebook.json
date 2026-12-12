@@ -1,6 +1,11 @@
 {
   "version": 1,
   "source": "prompt/prompt-originale.md",
+  "tiers": {
+    "fixed": "Code blocks it (severity error): budget, wage bill, wage cap, loans, foreigners per window, contract length by age, academy filter and promotion age, staff limits, squad size at window close.",
+    "indicative": "Code flags it (severity warning) and the DoF decides; any warning it overrides must be justified in the decision's rationale ('against'): squad quotas, OVR cap, squad size during the window, youth sell-on.",
+    "strategy": "Not checked: the DoF's judgment, fed with the club's budget, squad age profile and existing rationales."
+  },
   "conventions": {
     "ageBands": "'under N' includes N and 'over N' includes N (e.g. under 21 = 21 or younger, over 28 = 28 or older). This is the only reading that leaves no gaps in the contract bands (under 23 / 24-29 / over 30) and matches the training-plan split (under 21 / 22 and up)."
   },
@@ -28,7 +33,9 @@
       "youngMaxAge": 21,
       "minYoung": 4,
       "experiencedMinAge": 28,
-      "minExperienced": 4
+      "minExperienced": 4,
+      "quotasIndicative": true,
+      "strongAlertBelowFraction": 0.5
     },
     "youthSale": {
       "maxAge": 21,

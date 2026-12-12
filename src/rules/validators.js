@@ -1,7 +1,8 @@
 // DoF Desk — rules engine.
 // Pure functions, no platform dependencies: they run in Node (tests) and in the artifact page.
 // Every validator returns { ok, violations }, where ok is false only if there is at least one
-// violation with severity "error". "warning" marks the rules the prompt calls indicative.
+// violation with severity "error" (fixed rules). "warning" marks indicative rules: the DoF may
+// override them, but must justify each one in the decision's rationale (missingJustifications).
 
 /**
  * @typedef {{ rule: string, severity: 'error'|'warning', message: string, data?: object }} Violation
@@ -150,21 +151,32 @@ export function createRules(rulebook) {
 
   // ---------- Squad composition ----------
 
-  function validateSquad(state) {
+  /**
+   * phase: 'window' (default) while the window is open, 'close' at window close.
+   * Size is indicative during the window and fixed at close. Quotas are always indicative;
+   * at close, a quota far below its minimum becomes a strong warning the DoF must justify.
+   */
+  function validateSquad(state, { phase = 'window' } = {}) {
     const s = g.squad;
     const ps = state.players;
+    const closing = phase === 'close';
     const v = [];
     if (ps.length < s.minSize || ps.length > s.maxSize) {
-      v.push(err('squad.size', `La rosa deve avere tra ${s.minSize} e ${s.maxSize} giocatori (ora ${ps.length}).`, { size: ps.length }));
+      v.push((closing ? err : warn)('squad.size', closing
+        ? `A fine finestra la rosa deve avere tra ${s.minSize} e ${s.maxSize} giocatori (ora ${ps.length}).`
+        : `La rosa ora ha ${ps.length} giocatori: a fine finestra deve stare tra ${s.minSize} e ${s.maxSize}.`, { size: ps.length }));
     }
-    const young = ps.filter((p) => isYoung(p.age)).length;
-    if (young < s.minYoung) {
-      v.push(err('squad.young', `Servono almeno ${s.minYoung} under ${s.youngMaxAge} (ora ${young}).`, { young }));
-    }
-    const exp = ps.filter((p) => isExperienced(p.age)).length;
-    if (exp < s.minExperienced) {
-      v.push(err('squad.experienced', `Servono almeno ${s.minExperienced} over ${s.experiencedMinAge} (ora ${exp}).`, { experienced: exp }));
-    }
+    const quota = (rule, count, min, label) => {
+      if (count >= min) return;
+      const strong = closing && count < min * s.strongAlertBelowFraction;
+      const make = s.quotasIndicative ? warn : err;
+      const msg = `Indicazione: almeno ${min} ${label} (ora ${count}).${strong ? ' Molto sotto la soglia: va motivato nel riassunto della finestra.' : ''}`;
+      const viol = make(rule, msg, { count, min });
+      if (strong) viol.strong = true;
+      v.push(viol);
+    };
+    quota('squad.young', ps.filter((p) => isYoung(p.age)).length, s.minYoung, `under ${s.youngMaxAge}`);
+    quota('squad.experienced', ps.filter((p) => isExperienced(p.age)).length, s.minExperienced, `over ${s.experiencedMinAge}`);
     const loans = ps.filter((p) => p.loan);
     if (loans.length > g.loansIn.maxInSquad) {
       v.push(err('loan.max', `Massimo ${g.loansIn.maxInSquad} giocatori in prestito in rosa (ora ${loans.length}).`, { current: loans.length }));
@@ -200,6 +212,42 @@ export function createRules(rulebook) {
       checks.push(result([warn('squad.size', `Dopo l'acquisto la rosa sale a ${size}: a fine finestra deve tornare a massimo ${g.squad.maxSize}.`, { size })]));
     }
     return merge(...checks);
+  }
+
+  // ---------- Justifying indicative rules ----------
+
+  /**
+   * Warnings the DoF overrides must be justified in the decision's rationale:
+   * rationale.against = [{ text, rule? }], where rule names the warning it answers.
+   * Returns the warnings with no matching justification (empty = fully justified).
+   */
+  function missingJustifications(res, rationale) {
+    const answered = new Set((rationale?.against ?? []).map((a) => a.rule).filter(Boolean));
+    return res.violations.filter((v) => v.severity === 'warning' && !answered.has(v.rule));
+  }
+
+  // ---------- Strategy context (no rules: data for the DoF's judgment) ----------
+
+  function squadProfile(state) {
+    const s = g.squad;
+    const ps = state.players;
+    const ages = ps.map((p) => p.age);
+    const count = (f) => ps.filter(f).length;
+    return {
+      size: ps.length,
+      averageAge: ps.length ? Math.round((ages.reduce((a, b) => a + b, 0) / ps.length) * 10) / 10 : null,
+      young: { count: count((p) => isYoung(p.age)), indicativeMin: s.minYoung, label: `under ${s.youngMaxAge}` },
+      experienced: { count: count((p) => isExperienced(p.age)), indicativeMin: s.minExperienced, label: `over ${s.experiencedMinAge}` },
+      byBand: {
+        'under 21': count((p) => p.age <= 21),
+        '22-23': count((p) => p.age >= 22 && p.age <= 23),
+        '24-27': count((p) => p.age >= 24 && p.age <= 27),
+        '28-32': count((p) => p.age >= 28 && p.age <= 32),
+        '33+': count((p) => p.age >= 33),
+      },
+      loans: count((p) => p.loan),
+      foreigners: count((p) => isForeign(p)),
+    };
   }
 
   // ---------- Sales ----------
@@ -295,6 +343,8 @@ export function createRules(rulebook) {
     validateOvr,
     validateSquad,
     validateSigning,
+    missingJustifications,
+    squadProfile,
     validateYouthSale,
     averagePotential,
     academyLimit,

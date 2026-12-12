@@ -116,12 +116,34 @@ describe('squad composition', () => {
     const r = R.validateSquad({ division: 'league-one', players: squadOf(balancedAges) });
     assert.deepEqual(r.violations, []);
   });
-  test('size, under 21 and over 28', () => {
-    assert.ok(rules(R.validateSquad({ division: 'league-one', players: squadOf(balancedAges.slice(0, 23)) })).includes('squad.size'));
-    const noYoung = squadOf(balancedAges.map((a) => (a <= 21 ? 24 : a)));
-    assert.ok(rules(R.validateSquad({ division: 'league-one', players: noYoung })).includes('squad.young'));
-    const noOld = squadOf(balancedAges.map((a) => (a >= 28 ? 25 : a)));
-    assert.ok(rules(R.validateSquad({ division: 'league-one', players: noOld })).includes('squad.experienced'));
+  test('size: warning during the window, error at close', () => {
+    const small = { division: 'league-one', players: squadOf(balancedAges.slice(0, 23)) };
+    const during = R.validateSquad(small);
+    assert.equal(during.ok, true);
+    assert.equal(during.violations.find((v) => v.rule === 'squad.size').severity, 'warning');
+    const close = R.validateSquad(small, { phase: 'close' });
+    assert.equal(close.ok, false);
+    assert.equal(close.violations.find((v) => v.rule === 'squad.size').severity, 'error');
+  });
+  test('quotas are indicative, never blocking', () => {
+    const noYoung = { division: 'league-one', players: squadOf(balancedAges.map((a) => (a <= 21 ? 24 : a))) };
+    const noOld = { division: 'league-one', players: squadOf(balancedAges.map((a) => (a >= 28 ? 25 : a))) };
+    for (const phase of ['window', 'close']) {
+      const y = R.validateSquad(noYoung, { phase });
+      assert.equal(y.ok, true);
+      assert.equal(y.violations.find((v) => v.rule === 'squad.young').severity, 'warning');
+      const o = R.validateSquad(noOld, { phase });
+      assert.equal(o.ok, true);
+      assert.equal(o.violations.find((v) => v.rule === 'squad.experienced').severity, 'warning');
+    }
+  });
+  test('strong warning at close only when a quota is far below its minimum', () => {
+    const ages = (young) => [...Array(young).fill(19), ...balancedAges.filter((a) => a > 21)].slice(0, 25);
+    const find = (young, phase) =>
+      R.validateSquad({ division: 'league-one', players: squadOf(ages(young)) }, { phase }).violations.find((v) => v.rule === 'squad.young');
+    assert.equal(find(3, 'close').strong, undefined); // 3 of 4: just below
+    assert.equal(find(1, 'close').strong, true); // 1 of 4: under half
+    assert.equal(find(1, 'window').strong, undefined); // only at close
   });
   test('21 counts as under 21, 28 as over 28', () => {
     assert.equal(R.isYoung(21), true);
@@ -156,6 +178,32 @@ describe('signing', () => {
     const small = { ...state, players: state.players.slice(0, 24) };
     const r = R.validateSigning(small, { player: player(20, { loan: { parentClub: 'X', parentDivision: 'championship' } }), wage: 3000, years: 9 });
     assert.equal(r.ok, true);
+  });
+});
+
+describe('justifying indicative rules', () => {
+  const state = { division: 'league-one', players: squadOf(balancedAges.slice(0, 24), { wage: 5000 }) };
+  const res = R.validateSigning(state, { player: player(30, { ovr: 75 }), wage: 6000, years: 2 });
+  test('a warning must be answered in the rationale', () => {
+    assert.equal(res.ok, true);
+    assert.deepEqual(R.missingJustifications(res, { against: [] }).map((v) => v.rule), ['ovr.cap']);
+    assert.deepEqual(R.missingJustifications(res, { against: [{ text: 'OVR sopra il cap ma a parametro zero', rule: 'ovr.cap' }] }), []);
+  });
+  test('errors are not justifiable', () => {
+    const bad = R.validateSigning(state, { player: player(30), wage: 6000, years: 3 });
+    assert.equal(bad.ok, false);
+    assert.deepEqual(R.missingJustifications(bad, { against: [{ text: 'x', rule: 'contract.length' }] }), []);
+    assert.equal(bad.ok, false);
+  });
+});
+
+describe('squad profile', () => {
+  test('counts by age band for the DoF', () => {
+    const p = R.squadProfile({ division: 'league-one', players: squadOf(balancedAges) });
+    assert.equal(p.size, 25);
+    assert.equal(p.young.count, 5);
+    assert.equal(p.experienced.count, 7);
+    assert.deepEqual(p.byBand, { 'under 21': 5, '22-23': 3, '24-27': 10, '28-32': 5, '33+': 2 });
   });
 });
 

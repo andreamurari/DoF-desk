@@ -39,26 +39,39 @@ The model has no memory between calls: memory is data the app stores and puts ba
 1. **Facts (state)** — squad, contracts, wages, budget, loans, academy, staff. Stored as documents, kept up to date by the app, never by the model. Each call gets a compact snapshot computed by code (e.g. the squad as a short table, budget left, highest wage, quotas, foreigners signed this window), plus tools (`get_club_state`, `get_player`, …) for details on demand.
 2. **History (events)** — every decision and operation as one document: who, when, what, why (the DoF's reasoning in one line). The app sends only what the task needs: the current window's events in full, older ones through the end-of-window logs.
 3. **The DoF's notebook (judgment)** — what the model itself wants to remember and that is not a fact: plans ("sell X in January if an offer ≥ 1.5× value arrives"), promises ("Y is a starter this season"), watchlists, the reasons behind a strategy. The model writes it through a tool (`add_note`, `close_note`), with a size limit, so it stays short. Open notes go into every call.
-4. **Signing rationales** — every signing stores *why* it was made, in two forms, and the short form travels with every future decision (see below).
+4. **Decision rationales** — every signing, sale and renewal stores *why that player* was chosen, and the short form travels with every future decision (see below).
 
-#### Signing rationales
+#### Decision rationales
 
-Every signing (transfer, free agent, loan, academy promotion) is recorded with its rationale. A signing cannot be saved without one: the DoF's offer plan must include it, and a signing entered by hand asks the manager to write it.
+A rationale says **why this player was chosen** (or sold, or renewed): the concrete reasons, tied to his numbers. It is not a description of the club's needs.
 
-Stored on the player (`players/{id}.signing`) and in the event log:
+> *Compriamo X perché ha un buon prezzo e richieste di stipendio piuttosto basse. Inoltre, data la sua alta abilità nei passaggi corti, può essere un buon regista difensivo.*
+>
+> *Vendiamo Y perché è arrivata un'offerta irrinunciabile, nonostante avesse un ottimo fit col ruolo di punta centrale, in quanto la sua finalizzazione era molto alta.*
 
-- **full** — the complete reasoning: the gap it fills, the role in the formation, why this candidate over the others, expectations (starter, rotation, bridge, resale), horizon and conditions ("bridge for two seasons until Z is ready", "sell if an offer ≥ 1.5× value arrives after the first season");
-- **short** — one line, at most ~150 characters, written at signing time ("Braccetto sx titolare, colma la lacuna DC; ponte 2 anni verso il giovane Z");
-- structured fields the app can use: role, expected status, horizon (seasons), resale intent.
+It applies to **signings** (transfer, free agent, loan, academy promotion), **sales** (including releases and loans out) and **renewals** (and letting a contract run out). None of them can be saved without a rationale: the DoF's answer must include it, and a decision entered by hand asks the manager to write it.
+
+Structure (stored on the player and in the event log):
+
+- **reasons** — why yes, each with a type and, where it applies, the evidence from the player's data:
+  - `price` — fee compared with market value and the budget for the role;
+  - `wage` — wage demands compared with the wage structure;
+  - `fit` — fit with the role sought, **with the attributes that make it** (e.g. short passing 78 → defensive playmaker; finishing 81 → striker; height 1,91 m → target man);
+  - `age` / `potential` — profile and growth;
+  - `resale` — sell-on value, future sale;
+  - `offer` — for sales: the offer received compared with value and threshold;
+  - `contract` — for renewals and expiries: age band, length, wage.
+- **against** — what was weighed and accepted anyway (the "nonostante"): for a sale, the fit or quality being lost; for a signing, a weak attribute, a high wage, a short contract.
+- **short** — one line, at most ~150 characters, built from the above (*"X: buon prezzo, ingaggio basso, passaggio corto alto → regista difensivo"*; *"Y venduto: offerta irrinunciabile, nonostante ottimo fit da punta (finalizzazione alta)"*).
 
 How it is used:
 
-- **Every** DoF call includes the short rationale of every player currently in the squad, as one line each next to the squad table — also when the decision is about a different player. A new signing is judged against why the others were signed: buying a third left centre-back has to make sense next to "X signed as starting left centre-back".
-- When a decision concerns a player directly (sale, renewal, loan out, incoming offer, end of contract) the call includes his **full** rationale, and the DoF must say whether the original reason still holds.
-- At window close the DoF reviews each rationale in one line (holds / changed / failed); changes are appended, the original is never overwritten, so the history of the reasoning stays.
-- When a player leaves, his rationale stays in the archive together with the reason for the exit, and the end-of-window log keeps the short form.
+- **Every** DoF call includes the short rationale of every player in the squad, one line each next to the squad table, also when the decision is about someone else. A new decision is judged against why the others were chosen: a second defensive playmaker has to make sense next to "X: passaggio corto alto → regista difensivo"; after selling Y, the DoF knows which qualities (finishing) the squad has lost and must replace.
+- When a decision concerns a player directly (sale, renewal, loan out, incoming offer, end of contract) the call includes his **full** rationale, and the DoF must say whether the original reasons still hold (e.g. the price was good, but has the fit held up?).
+- At window close the DoF reviews each squad rationale in one line (holds / changed / failed); changes are appended, the original is never overwritten.
+- Players who left keep their rationale and the rationale of the exit in the archive; the short forms of the last season's exits stay in the calls, so the DoF remembers what it sold and why.
 
-At ~26 players the short rationales cost about one thousand tokens per call.
+At ~26 players plus recent exits the short rationales cost about one to one and a half thousand tokens per call.
 
 At window close the app generates the **end-of-window log** (squad, budget, wage bill, highest wage, active loans, sell-on clauses, academy prospects), and the model adds a short summary of the window and closes notes that no longer apply. That log is the long-term memory: next season, the model reads logs, not hundreds of events.
 
@@ -95,7 +108,7 @@ The core of the app; independent of Claude.
 
 ## Phase 2 — Data & base UI
 
-Data model as in *One artifact per group* above (one document per item). Player fields: identity, position, OVR, potential, height, foot, nationality, contract, wage, loan, sell-on %.
+Data model as in *One artifact per group* above (one document per item). Player fields: identity, position, OVR, potential, height, foot, nationality, contract, wage, loan, sell-on %, key attributes for the role (the evidence rationales point to), rationale history.
 
 Screens:
 
@@ -117,12 +130,14 @@ At the end of this phase the app is already a useful manager tool, even without 
 - Candidate form with every needed field: height, key stats, alternative positions, PlayStyles, market value, nationality.
 - The DoF returns a reasoned ranking and an offer plan: opening bid, max fee, max wage, contract years, sell-on %, walk-away point.
 - **Post-validation**: every proposal passes through the validators before being shown. If it breaks a rule, the request goes back to the model with the violation.
-- The offer plan includes the signing rationale (full and short form); the app refuses to record a signing without it.
+- The offer plan includes the rationale (reasons with evidence from the player's attributes, what is accepted anyway, short form); the app refuses to record a signing without it.
 - Enter the outcome (accepted, counter-offer, rejected) and the club state updates itself.
 
 ## Phase 5 — Ongoing management
 
 - Incoming offers: the DoF decides using defined thresholds (e.g. ≥ 1.5× value, max 2 starters sold per window) and names replacement profiles.
+- Renewals and expiries: the DoF decides who to renew (within the contract bands) and who to let go.
+- Every sale, release, loan out and renewal is recorded with its rationale, like signings.
 - Monthly academy report: for each prospect — promote, release, "big club poaching" or keep.
 - Staff: slot entry at season start and max-star checks.
 

@@ -1,0 +1,14 @@
+{
+  "name": "dof-desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "An AI Director of Football for hardcore, realistic FC 26 career mode.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}

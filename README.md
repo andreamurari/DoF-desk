@@ -36,7 +36,7 @@ scripts/    build.mjs: assembles dist/ with the artifact's published layout
 src/rules/  rules engine: rulebook.json + validators.js (pure JS, no platform code)
 test/       automated tests for the rules engine (npm test)
 prompt/     the original chat prompt, kept as a reference
-docs/       development plan, rule decisions and notes
+docs/       development plan, rule decisions, CSV import guide and template
 ```
 
 ## Running the tests

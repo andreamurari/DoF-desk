@@ -336,13 +336,13 @@ function squadHTML() {
       <div class="row">
         <button type="button" class="main" data-act="signing"${dis()}>Nuovo acquisto</button>
         <button type="button" data-act="add-squad"${dis()}>Giocatore già in rosa</button>
-        <button type="button" data-act="paste"${dis()}>Incolla tabella</button>
+        <button type="button" data-act="paste"${dis()}>Importa CSV</button>
       </div>
     </div>
     ${act.length
       ? `<div class="scroll"><table class="stack"><thead><tr><th>Giocatore</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Ingaggio</th><th>Contratto</th><th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
          <p class="note" style="margin-top:8px">Tocca un giocatore per vederne la scheda, correggerla o prendere una decisione: rinnovo, cessione, svincolo, prestito.</p>`
-      : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Incolla tabella" accetta righe copiate da un foglio (nome, ruolo, età, OVR, potenziale, nazionalità, ingaggio, scadenza, altezza, piede). Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
+      : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Importa CSV" accetta un file CSV o righe copiate da un foglio, anche con gli attributi. Il CSV si può far preparare a ChatGPT dalle schermate di FC: nella finestra di import trovi le istruzioni da copiare. Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
     ${out.length ? `<details><summary>Usciti e in prestito altrove (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}
   </section>`;
 }
@@ -709,66 +709,167 @@ async function saveDecision(p) {
   if (ok) closeDialog();
 }
 
-// ---------- paste a table ----------
+// ---------- import: CSV file or pasted table ----------
 
+const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const HEADERS = {
-  name: ['nome', 'giocatore', 'name', 'player'], position: ['ruolo', 'pos', 'posizione', 'position'], age: ['età', 'eta', 'age'],
-  ovr: ['ovr', 'overall', 'val'], potential: ['pot', 'potenziale', 'potential'], nationality: ['naz', 'nazionalità', 'nazionalita', 'nation', 'nationality'],
-  wage: ['ingaggio', 'stipendio', 'wage'], contractUntil: ['contratto', 'scadenza', 'contract'], height: ['altezza', 'alt', 'height'], foot: ['piede', 'foot'],
+  name: ['nome', 'giocatore', 'name', 'player'], position: ['ruolo', 'pos', 'posizione', 'position'],
+  altPositions: ['ruoli alternativi', 'altri ruoli', 'alt', 'alternative positions'], age: ['eta', 'age'],
+  ovr: ['ovr', 'overall', 'val'], potential: ['pot', 'potenziale', 'potential'],
+  nationality: ['naz', 'nazionalita', 'nation', 'nationality'], wage: ['ingaggio', 'stipendio', 'wage'],
+  value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'],
+  height: ['altezza', 'height'], foot: ['piede', 'foot'],
 };
+const ATTR_BY_KEY = Object.fromEntries(ATTRS.map((a) => [norm(a), a]));
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
+const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede;Velocità;Forza;Passaggio corto;Finalizzazione\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2029;188;Destro;68;74;71;40';
+const GPT_PROMPT = `Dalle immagini che ti mando (schermate della rosa o dei giocatori di EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede
+Regole:
+- Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
+- Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
+- Ingaggio settimanale e Valore come numeri interi in sterline, senza simboli (es. 6500, 900000).
+- Contratto: solo l'anno di scadenza (es. 2029). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
+- Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con il nome italiano (es. Velocità;Forza;Passaggio corto;Finalizzazione) e il valore numerico.
+- Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
+
+function splitCSV(text) {
+  text = String(text ?? '').replace(/^﻿/, '');
+  const first = text.split(/\r?\n/).find((l) => l.trim()) ?? '';
+  const count = (ch) => first.split(ch).length - 1;
+  const sep = first.includes('\t') ? '\t' : count(';') >= count(',') && count(';') > 0 ? ';' : ',';
+  const rows = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  const endRow = () => { row.push(cell.trim()); if (row.some((c) => c !== '')) rows.push(row); row = []; cell = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === sep) { row.push(cell.trim()); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; endRow(); }
+    else cell += ch;
+  }
+  endRow();
+  return rows;
+}
+
+function parseMoney(s) {
+  let t = String(s ?? '').trim().toLowerCase().replace(/[£€$\s]/g, '');
+  if (!t) return null;
+  let mult = 1;
+  if (t.endsWith('m')) { mult = 1e6; t = t.slice(0, -1); } else if (t.endsWith('k')) { mult = 1e3; t = t.slice(0, -1); }
+  t = mult > 1 ? t.replace(',', '.') : t.replace(/[.,]/g, '');
+  const n = parseFloat(t);
+  return Number.isNaN(n) ? null : Math.round(n * mult);
+}
+const parseInt10 = (s) => { const m = String(s ?? '').match(/\d+/); return m ? Number(m[0]) : null; };
+const parseYear = (s) => { const m = String(s ?? '').match(/(19|20)\d{2}/g); return m ? Number(m[m.length - 1]) : null; };
+function parseHeight(s) {
+  const h = parseFloat(String(s ?? '').replace(',', '.').replace(/[^\d.]/g, ''));
+  if (Number.isNaN(h)) return null;
+  return Math.round(h < 3 ? h * 100 : h);
+}
+const parsePos = (s) => { const p = String(s ?? '').trim().toUpperCase(); return POSITIONS.includes(p) ? p : (EN_POS[p] ?? p); };
+
+const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function parseTable(text) {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (!lines.length) return [];
-  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',';
-  const rows = lines.map((l) => l.split(sep).map((c) => c.trim()));
-  const first = rows[0].map((c) => c.toLowerCase());
+  const rows = splitCSV(text);
+  if (!rows.length) return [];
+  const first = rows[0].map(norm);
   const isHeader = first.some((c) => Object.values(HEADERS).some((a) => a.includes(c)));
-  const cols = isHeader ? first.map((c) => Object.keys(HEADERS).find((k) => HEADERS[k].includes(c)) ?? null) : DEFAULT_COLS;
-  const digits = (s) => num(String(s ?? '').replace(/[^\d]/g, ''));
+  const cols = isHeader
+    ? first.map((c) => Object.keys(HEADERS).find((k) => HEADERS[k].includes(c)) ?? (ATTR_BY_KEY[c] ? `attr:${ATTR_BY_KEY[c]}` : null))
+    : DEFAULT_COLS;
   return (isHeader ? rows.slice(1) : rows).map((r) => {
     const o = {};
-    cols.forEach((k, i) => { if (k) o[k] = r[i]; });
-    const pos = String(o.position ?? '').toUpperCase();
-    let h = String(o.height ?? '').replace(',', '.');
-    h = num(h.replace(/[^\d.]/g, ''));
-    return {
-      name: o.name ?? '', position: POSITIONS.includes(pos) ? pos : (EN_POS[pos] ?? pos),
-      age: digits(o.age), ovr: digits(o.ovr), potential: digits(o.potential),
-      nationality: String(o.nationality ?? '').toUpperCase() || undefined, wage: digits(o.wage), contractUntil: digits(o.contractUntil),
-      height: h == null ? null : h < 3 ? Math.round(h * 100) : Math.round(h),
-      foot: /sin|left|^s$/i.test(o.foot ?? '') ? 'Sinistro' : o.foot ? 'Destro' : undefined,
-      attributes: {},
-    };
+    const attributes = {};
+    cols.forEach((k, i) => {
+      if (!k || r[i] == null || r[i] === '') return;
+      if (k.startsWith('attr:')) { const v = parseInt10(r[i]); if (v != null) attributes[k.slice(5)] = v; } else o[k] = r[i];
+    });
+    // Only the fields the file actually has: an update must never blank a value the file leaves out.
+    return dropEmpty({
+      name: o.name ?? '', position: o.position ? parsePos(o.position) : undefined,
+      altPositions: o.altPositions ? String(o.altPositions).split(/[,/ ]+/).map(parsePos).filter(Boolean).join(', ') : undefined,
+      age: parseInt10(o.age), ovr: parseInt10(o.ovr), potential: parseInt10(o.potential),
+      nationality: o.nationality ? String(o.nationality).trim().toUpperCase() : undefined,
+      wage: parseMoney(o.wage), value: parseMoney(o.value), contractUntil: parseYear(o.contractUntil),
+      height: parseHeight(o.height), foot: o.foot ? (/^(sin|left|s$|l$)/i.test(o.foot) ? 'Sinistro' : 'Destro') : undefined,
+      attributes,
+    });
   }).filter((p) => p.name && p.age != null);
 }
 
-function pasteForm() {
-  openDialog(`${head('Incolla la rosa', 'Una riga per giocatore, copiata da un foglio di calcolo o scritta a mano.')}
-    <label for="t-text">Righe da importare<textarea id="t-text" rows="8" placeholder="Nome;Ruolo;Età;OVR;POT;Naz;Ingaggio;Contratto;Altezza;Piede&#10;Mario Rossi;DC;27;67;70;ENG;6500;2028;188;Destro"></textarea></label>
-    <p class="note" style="margin:0">Separatore: tabulazione, punto e virgola o virgola. Con una riga d'intestazione l'ordine delle colonne è libero; senza, vale l'ordine dell'esempio. Ruoli anche in inglese (CB, ST…).</p>
+async function copyText(text, okMsg) {
+  try { await navigator.clipboard.writeText(text); toast(okMsg); } catch { toast('Copia non riuscita: seleziona il testo e copialo a mano.'); }
+}
+
+function importForm() {
+  const existing = new Map(active().map((p) => [norm(p.name), p]));
+  openDialog(`${head('Importa la rosa', 'Da un file CSV, o incollando righe copiate da un foglio di calcolo.')}
+    <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
+    <label for="t-text">Oppure incolla le righe<textarea id="t-text" rows="7" placeholder="${esc(CSV_TEMPLATE)}"></textarea></label>
+    <p class="note" style="margin:0">Separatore: punto e virgola, virgola o tabulazione. Con l'intestazione l'ordine delle colonne è libero e le colonne con il nome di un attributo (es. Passaggio corto) finiscono nella scheda. Ruoli anche in inglese (CB, ST…).</p>
+    <div class="row">
+      <button type="button" class="quiet" data-act="copy-template">Copia il modello CSV</button>
+      <button type="button" class="quiet" data-act="copy-gpt">Copia le istruzioni per ChatGPT</button>
+    </div>
+    <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="t-update" style="width:22px;min-height:22px" checked> Aggiorna i giocatori già in rosa con lo stesso nome (OVR, ingaggio, attributi…), invece di saltarli</label>
     <div id="t-prev"></div>
-    <div class="foot"><span></span><button type="submit" class="main" id="t-go" disabled>Importa</button></div>`,
+    <div class="foot"><span class="note">Controlla l'anteprima: un OVR letto male falsa tutti i calcoli.</span><button type="submit" class="main" id="t-go" disabled>Importa</button></div>`,
   async () => {
     const list = parseTable(val('t-text'));
     if (!list.length || readOnly()) return;
-    $('#t-go').disabled = true;
+    const update = $('#t-update').checked;
+    const go = $('#t-go');
+    go.disabled = true;
+    let added = 0;
+    let updated = 0;
+    let skipped = 0;
     const ok = await run(async () => {
       for (const [i, p] of list.entries()) {
-        $('#t-go').textContent = `Importo ${i + 1} di ${list.length}…`;
-        await S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...p, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid }));
+        go.textContent = `Importo ${i + 1} di ${list.length}…`;
+        const old = existing.get(norm(p.name));
+        if (old && !update) { skipped++; continue; }
+        if (old) {
+          await S.db.doc(`careers/${S.careerId}/players/${old.id}`).update(clean({ ...p, attributes: { ...(old.attributes ?? {}), ...p.attributes }, updatedAt: Date.now() }));
+          updated++;
+        } else {
+          await S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...p, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid }));
+          added++;
+        }
       }
-    }, `${list.length} giocatori importati.`);
-    if (ok) closeDialog();
+    });
+    if (ok) {
+      toast([added && plural(added, 'aggiunto', 'aggiunti'), updated && plural(updated, 'aggiornato', 'aggiornati'), skipped && `${plural(skipped, 'saltato', 'saltati')} perché già in rosa`].filter(Boolean).join(', ') + '.');
+      closeDialog();
+    }
   },
   () => {
     const list = parseTable(val('t-text'));
-    $('#t-go').disabled = !list.length || readOnly();
-    $('#t-go').textContent = list.length ? `Importa ${list.length} giocatori` : 'Importa';
+    const update = $('#t-update').checked;
+    const go = $('#t-go');
+    const isOld = (p) => existing.has(norm(p.name));
+    const nNew = list.filter((p) => !isOld(p)).length;
+    const nOld = list.length - nNew;
+    go.disabled = !list.length || readOnly() || (!update && !nNew);
+    go.textContent = list.length ? `Importa ${update ? list.length : nNew} giocatori` : 'Importa';
     $('#t-prev').innerHTML = list.length
-      ? `<div class="scroll"><table><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR</th><th>Naz</th></tr></thead><tbody>${list.slice(0, 8).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}</td><td>${esc(p.nationality ?? '')}</td></tr>`).join('')}</tbody></table></div>${list.length > 8 ? `<p class="note">…e altri ${list.length - 8}.</p>` : ''}`
-      : '';
+      ? `<p class="note" style="margin:0 0 6px">${plural(nNew, 'nuovo', 'nuovi')}${nOld ? `, ${nOld} già in rosa (${update ? 'aggiorno solo i campi presenti nel file' : 'li salto'})` : ''}.</p>
+        <div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Naz</th><th>Ingaggio</th><th>Contratto</th><th>Attributi</th></tr></thead><tbody>${list.slice(0, 12).map((p) => `<tr><td>${esc(p.name)}${isOld(p) ? '<span class="tag">già in rosa</span>' : ''}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td><td>${esc(p.nationality ?? '')}</td><td>${money(p.wage)}</td><td>${esc(p.contractUntil ?? '')}</td><td>${Object.keys(p.attributes ?? {}).length || ''}</td></tr>`).join('')}</tbody></table></div>${list.length > 12 ? `<p class="note">…e altri ${list.length - 12}.</p>` : ''}`
+      : (val('t-text') ? '<p class="note">Nessuna riga valida: servono almeno nome ed età.</p>' : '');
+  });
+  $('#t-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 1_000_000) { toast('File troppo grande: un CSV della rosa pesa pochi KB.'); return; }
+    $('#t-text').value = await file.text();
+    onInput?.($('#f'));
   });
 }
 
@@ -782,7 +883,9 @@ const ACTIONS = {
   'career-edit': () => S.career && careerForm(S.career),
   'add-squad': () => squadForm(null),
   signing: () => signingForm(),
-  paste: () => pasteForm(),
+  paste: () => importForm(),
+  'copy-template': () => copyText(CSV_TEMPLATE, 'Modello CSV copiato.'),
+  'copy-gpt': () => copyText(GPT_PROMPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate.'),
   player: (b) => { const p = player(b.dataset.id); if (p) squadForm(p); },
   decide: (b) => { const p = player(b.dataset.id); if (p) decisionForm(p); },
   delete: async (b) => {

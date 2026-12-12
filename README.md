@@ -48,7 +48,7 @@ npm test
 ## Roadmap
 
 - [x] **Phase 0 — Feasibility test.** A minimal page that checks platform features, user identity, persistent storage, a Claude call with a tool, and rate limits — run by the owner and by an invited friend. All green, as long as players are invited as **Contributors** (Viewers cannot write to the database).
-- [ ] **Phase 1 — Rules engine.** *(in progress — see [docs/decisions.md](docs/decisions.md))* Rulebook as JSON (one section per division), pure-JS validators returning `{ok, violations[]}`, automated tests run with Node.
+- [x] **Phase 1 — Rules engine.** Rules in three tiers (fixed, indicative, strategy — see [docs/decisions.md](docs/decisions.md)). Rulebook as JSON (one section per division), pure-JS validators returning `{ok, violations[]}`, automated tests run with Node.
 - [ ] **Phase 2 — Data & base UI.** Career setup wizard, squad editor (with table paste), club dashboard with budget, wage bill, quotas and rule warnings.
 - [ ] **Phase 3 — DoF: analysis & budget.** Short new prompt, tools (`get_club_state`, `validate_operation`, `simulate_signing`), structured JSON answers.
 - [ ] **Phase 4 — Negotiations.** Candidate form, ranked shortlist, offer plan (opening bid, max fee, max wage, contract years, sell-on %, walk-away point), post-validation of every proposal.

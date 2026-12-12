@@ -152,9 +152,16 @@ At the end of this phase the app is already a useful manager tool, even without 
 
 3–5 users, one full season each. Collect where the app creates friction and where the DoF gets it wrong, then refine prompt and thresholds.
 
-## Optional extra
+## Planned extra (after phase 4) — read screenshots directly
 
-The platform can send images to Claude, so a user could upload a screenshot of their FC squad and have the players extracted automatically. The user must always confirm the reading: one misread OVR skews every calculation.
+Decided 2026-12-12. Today the squad and the candidates come in as CSV (also prepared by ChatGPT from screenshots, see `docs/import-csv.md`). Next step: the app reads FC 26 screenshots itself and saves the table data, with no external tool.
+
+- The user uploads one or more screenshots (squad list, player card, scouting report) with a file input.
+- The page sends the images to Claude (`sample` with images) with a fixed extraction prompt and a JSON schema matching the import fields (name, position, alternative positions, age, OVR, potential, nationality, wage, value, contract, height, foot, attributes).
+- The result goes into the **same preview as the CSV import**, editable cell by cell, with unreadable values left blank (never guessed) and highlighted.
+- Nothing is saved until the user confirms the preview: one misread OVR skews every calculation. Then the normal import runs (new players added, existing ones updated only in the fields read).
+- Same flow for scouting candidates (phase 4) and for the monthly academy report (phase 5).
+- Model calls run on each user's own Claude account, like the DoF's.
 
 ## Main risks
 

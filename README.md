@@ -67,6 +67,7 @@ Players must be invited to the artifact as **Contributors**: Viewers can read bu
 - [ ] **Phase 5 — Ongoing management.** Incoming offers, monthly academy report, staff checks.
 - [ ] **Phase 6 — Window close & new season.** Auto-generated window log, season rollover, promotion/relegation, JSON export/import.
 - [ ] **Phase 7 — Beta.** 3–5 users, one full season each.
+- [ ] **Extra — Read screenshots directly.** Upload FC 26 screenshots (squad, player cards, scouting); Claude extracts the table data into the import preview, saved only after the user confirms. Planned after phase 4.
 
 See [docs/plan.md](docs/plan.md) for the full plan.
 

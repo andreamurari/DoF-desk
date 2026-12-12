@@ -30,7 +30,9 @@ No backend, no API keys: each user runs the model on their own Claude account.
 ## Repository layout
 
 ```
-artifact/   the artifact pages (currently the phase 0 feasibility test)
+app/        the DoF Desk artifact: index.html + app.js (app/dev/: local stand-in for the platform)
+artifact/   the phase 0 feasibility test page
+scripts/    build.mjs: assembles dist/ with the artifact's published layout
 src/rules/  rules engine: rulebook.json + validators.js (pure JS, no platform code)
 test/       automated tests for the rules engine (npm test)
 prompt/     the original chat prompt, kept as a reference
@@ -45,11 +47,21 @@ Requires Node 20 or later. No dependencies to install.
 npm test
 ```
 
+## Building and testing the app
+
+```
+npm run build
+```
+
+`dist/` gets the artifact's published layout (`index.html`, `app.js`, `rules/validators.js`, `rules/rulebook.json`) plus `dev.html`, the same page with an in-memory stand-in for the platform's database and user: serve `dist/` locally (e.g. `python -m http.server`) and open `dev.html` to try the app without touching real data. Only the four published files go to the artifact; it declares the `db` and `user` (with `profile`) capabilities.
+
+Players must be invited to the artifact as **Contributors**: Viewers can read but not write. One copy of the artifact per group of players.
+
 ## Roadmap
 
 - [x] **Phase 0 — Feasibility test.** A minimal page that checks platform features, user identity, persistent storage, a Claude call with a tool, and rate limits — run by the owner and by an invited friend. All green, as long as players are invited as **Contributors** (Viewers cannot write to the database).
 - [x] **Phase 1 — Rules engine.** Rules in three tiers (fixed, indicative, strategy — see [docs/decisions.md](docs/decisions.md)). Rulebook as JSON (one section per division), pure-JS validators returning `{ok, violations[]}`, automated tests run with Node.
-- [ ] **Phase 2 — Data & base UI.** Career setup wizard, squad editor (with table paste), club dashboard with budget, wage bill, quotas and rule warnings.
+- [x] **Phase 2 — Data & base UI.** Career setup wizard, squad editor (with table paste and key attributes), club dashboard with the 5-3-2 drawn on a pitch, budget, wage bill, quotas and rule warnings. Signings, renewals, sales, releases and loans out are recorded with their rationale and checked by the rules engine; the decision log is shared by the group.
 - [ ] **Phase 3 — DoF: analysis & budget.** Short new prompt, tools (`get_club_state`, `validate_operation`, `simulate_signing`), structured JSON answers.
 - [ ] **Phase 4 — Negotiations.** Candidate form, ranked shortlist, offer plan (opening bid, max fee, max wage, contract years, sell-on %, walk-away point), post-validation of every proposal.
 - [ ] **Phase 5 — Ongoing management.** Incoming offers, monthly academy report, staff checks.

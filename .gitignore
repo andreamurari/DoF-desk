@@ -18,3 +18,6 @@ Thumbs.db
 # Local test data (never commit real user careers or reports)
 data/local/
 *.local.json
+
+# Build output
+dist/

@@ -1,0 +1,826 @@
+// DoF Desk — phase 2: group career, squad with key attributes and rationales, dashboard.
+// Data lives in the artifact's shared database (one artifact per group):
+//   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
+import { createRules } from './rules/validators.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+const money = (n) => (n == null || n === '' ? '–' : '£' + Math.round(n).toLocaleString('it-IT'));
+const fmtDate = (t) => new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' });
+const clean = (o) => JSON.parse(JSON.stringify(o));
+const sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
+
+const POSITIONS = ['POR', 'DC', 'TS', 'TD', 'ES', 'ED', 'CDC', 'CC', 'COC', 'AS', 'AD', 'ATT'];
+const POS_ORDER = Object.fromEntries(POSITIONS.map((p, i) => [p, i]));
+const EN_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'ES', RWB: 'ED', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
+const ATTRS = ['Accelerazione', 'Velocità', 'Resistenza', 'Forza', 'Salto', 'Agilità', 'Equilibrio', 'Reattività', 'Colpo di testa', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Cross', 'Dribbling', 'Controllo palla', 'Finalizzazione', 'Tiro da lontano', 'Potenza di tiro', 'Posizione offensiva', 'Intercettazioni', 'Marcatura', 'Contrasto in piedi', 'Contrasto in scivolata', 'Aggressività', 'Freddezza', 'Tuffo', 'Presa', 'Rinvio', 'Piazzamento', 'Riflessi'];
+const ROLE_ATTRS = {
+  POR: ['Riflessi', 'Tuffo', 'Presa', 'Piazzamento', 'Rinvio'],
+  DC: ['Velocità', 'Forza', 'Colpo di testa', 'Passaggio corto', 'Marcatura', 'Contrasto in piedi'],
+  TS: ['Resistenza', 'Velocità', 'Passaggio corto', 'Contrasto in piedi', 'Cross'],
+  TD: ['Accelerazione', 'Velocità', 'Resistenza', 'Dribbling', 'Cross'],
+  ES: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  ED: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  CDC: ['Intercettazioni', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Contrasto in piedi'],
+  CC: ['Resistenza', 'Passaggio corto', 'Forza', 'Contrasto in piedi', 'Posizione offensiva'],
+  COC: ['Visione', 'Passaggio corto', 'Dribbling', 'Tiro da lontano', 'Controllo palla'],
+  AS: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
+  AD: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
+  ATT: ['Finalizzazione', 'Velocità', 'Accelerazione', 'Colpo di testa', 'Forza', 'Posizione offensiva'],
+};
+const REASONS = [['fit', 'Fit col ruolo'], ['price', 'Prezzo'], ['wage', 'Ingaggio'], ['age', 'Età'], ['potential', 'Potenziale'], ['resale', 'Rivendita'], ['offer', 'Offerta'], ['contract', 'Contratto'], ['other', 'Altro']];
+const KIND = { transfer: 'Acquisto', free: 'Svincolato', loanIn: 'Prestito in entrata', promotion: "Promozione dall'Academy", renewal: 'Rinnovo', sale: 'Cessione', release: 'Svincolo', loanOut: 'Prestito in uscita', return: 'Rientro dal prestito' };
+const NATIONS = ['ENG', 'SCO', 'WAL', 'NIR', 'IRL', 'NED', 'BEL', 'DEN', 'NOR', 'SWE', 'FIN', 'ISL', 'FRA', 'GER', 'ESP', 'ITA', 'POR', 'AUT', 'SUI', 'USA', 'CAN', 'AUS', 'JAM', 'NGA', 'GHA'];
+// 5-3-2 drawn on a 68 x 105 pitch, attack at the top. `from`: positions that can fill the slot, best match first.
+const SLOTS = [
+  { from: ['ATT', 'AS', 'COC'], x: 24, y: 20 }, { from: ['ATT', 'AD', 'COC'], x: 44, y: 20 },
+  { from: ['TS', 'ES'], x: 7, y: 50 }, { from: ['CC', 'COC', 'CDC'], x: 20, y: 44 }, { from: ['CC', 'COC', 'CDC'], x: 48, y: 44 }, { from: ['TD', 'ED'], x: 61, y: 50 },
+  { from: ['CDC', 'CC'], x: 34, y: 58 },
+  { from: ['DC'], x: 16, y: 78 }, { from: ['DC'], x: 34, y: 81 }, { from: ['DC'], x: 52, y: 78 },
+  { from: ['POR'], x: 34, y: 97 },
+];
+
+const S = { db: null, user: null, uid: null, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null, players: [], events: [], unsub: [], barKey: '' };
+let R = null;
+let onSubmit = null;
+let onInput = null;
+let warnRules = [];
+
+// ---------- boot ----------
+
+boot();
+
+async function boot() {
+  try {
+    const res = await fetch(new URL('./rules/rulebook.json', import.meta.url));
+    if (!res.ok) throw new Error(res.status);
+    R = createRules(await res.json());
+  } catch {
+    status('Non riesco a caricare il regolamento: ricarica la pagina.');
+    return;
+  }
+  if (!window.claude?.use) {
+    status('Apri questa pagina in Claude: il database del gruppo è disponibile solo lì.');
+    return;
+  }
+  const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]);
+  S.db = db;
+  S.user = user;
+  if (!db) {
+    status("Database non disponibile: apri la pagina dopo aver fatto l'accesso con l'account invitato.");
+    return;
+  }
+  if (user) {
+    S.uid = await user.id();
+    S.canWrite = (await user.can?.('data.write')) ?? null;
+  }
+  subscribeCareers();
+}
+
+function subscribeCareers() {
+  const timer = setTimeout(() => status('Il database non risponde ancora: i dati mostrati potrebbero non essere aggiornati.'), 10000);
+  S.db.collection('careers').onSnapshot(
+    (snap) => {
+      S.careers = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+      if (!snap.metadata.fromCache) {
+        clearTimeout(timer);
+        status('');
+        S.careersLoaded = true;
+      }
+      pickCareer();
+      render();
+    },
+    (e) => {
+      clearTimeout(timer);
+      status(errText(e));
+    }
+  );
+}
+
+function pickCareer() {
+  let id = S.careerId;
+  if (!id || !S.careers.some((c) => c.id === id)) {
+    let saved = null;
+    try { saved = localStorage.getItem('dof.career'); } catch { /* storage unavailable */ }
+    id = S.careers.some((c) => c.id === saved) ? saved : (S.careers[0]?.id ?? null);
+  }
+  if (id !== S.careerId) selectCareer(id);
+  S.career = S.careers.find((c) => c.id === S.careerId) ?? null;
+}
+
+function selectCareer(id) {
+  S.unsub.forEach((u) => u());
+  S.unsub = [];
+  S.careerId = id;
+  S.players = [];
+  S.events = [];
+  S.career = S.careers.find((c) => c.id === id) ?? null;
+  try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
+  if (!id) return;
+  const base = `careers/${id}`;
+  S.unsub.push(S.db.collection(`${base}/players`).onSnapshot(
+    (snap) => { S.players = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/events`).orderBy('at', 'desc').limit(40).onSnapshot(
+    (snap) => { S.events = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
+    (e) => status(errText(e))
+  ));
+}
+
+// ---------- helpers ----------
+
+function status(msg) { $('#status').textContent = msg; }
+
+let toastTimer = null;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.textContent = ''; }, 6000);
+}
+
+function errText(e) {
+  switch (e?.code) {
+    case 'invalid_argument': return 'Non puoi modificare i dati: chiedi al proprietario di invitarti come Collaboratore.';
+    case 'quota_exceeded': return 'Il database del gruppo è pieno: elimina dati vecchi prima di aggiungerne altri.';
+    case 'resource_exhausted': return 'Troppe operazioni in poco tempo: riprova tra qualche secondo.';
+    case 'revoked': case 'not_granted': return 'Accesso al database non più disponibile in questa pagina.';
+    default: return 'Operazione non riuscita: riprova.';
+  }
+}
+
+async function run(fn, okMsg) {
+  try {
+    await fn();
+    if (okMsg) toast(okMsg);
+    return true;
+  } catch (e) {
+    if (e?.code === 'invalid_argument') S.canWrite = false;
+    toast(errText(e));
+    render();
+    return false;
+  }
+}
+
+const readOnly = () => S.canWrite === false;
+const dis = () => (readOnly() ? ' disabled' : '');
+
+function divName(id) {
+  try { return R.division(id).name; } catch { return String(id ?? ''); }
+}
+function safeDivision(c) {
+  return R.rulebook.divisions[c?.division] ? c.division : 'league-one';
+}
+const seasonLabel = (y) => (y ? `${y}/${String(Number(y) + 1).slice(2)}` : '');
+const active = () => S.players.filter((p) => (p.status ?? 'active') === 'active');
+const byRole = (a, b) => (POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99) || (b.ovr ?? 0) - (a.ovr ?? 0);
+const lastShort = (p) => (p.rationales?.length ? p.rationales[p.rationales.length - 1].short : '');
+
+function clubState(players = active()) {
+  const c = S.career;
+  return {
+    division: safeDivision(c),
+    players,
+    window: { foreignersSigned: c.window?.foreignersSigned ?? 0, budgetRemaining: c.window?.budgetRemaining ?? null },
+    season: { marqueeUsed: c.season?.marqueeUsed ?? 0 },
+    wageBudget: c.wageBudget ?? null,
+  };
+}
+
+async function addEvent(e) {
+  await S.db.collection(`careers/${S.careerId}/events`).add(clean({ ...e, by: S.uid, at: Date.now() }));
+}
+
+// ---------- render ----------
+
+function render() {
+  if (!R) return;
+  renderHeader();
+  const v = $('#view');
+  if (!S.db) { v.innerHTML = ''; return; }
+  if (!S.career) {
+    v.innerHTML = S.careersLoaded ? emptyHTML() : '';
+    return;
+  }
+  v.innerHTML = deskHTML() + squadHTML() + historyHTML();
+  fillNames();
+}
+
+function renderHeader() {
+  const c = S.career;
+  $('#club').textContent = c ? c.club || 'Carriera senza nome' : 'DoF Desk';
+  $('#meta').textContent = c
+    ? [divName(c.division), `stagione ${c.season?.number ?? '–'} (${seasonLabel(c.season?.year)})`, c.formation, c.window?.label].filter(Boolean).join(' · ')
+    : 'La scrivania del Direttore Sportivo';
+  const key = JSON.stringify([S.careers.map((x) => [x.id, x.club]), S.careerId, !!S.db, readOnly()]);
+  if (key === S.barKey) return;
+  S.barKey = key;
+  const bar = $('#careerbar');
+  const sel = S.careers.length > 1
+    ? `<label for="career-select" class="note" style="color:#dbe4ff">Carriera</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Senza nome')}</option>`).join('')}</select>`
+    : '';
+  bar.innerHTML = sel
+    + (c ? `<button type="button" data-act="career-edit"${dis()}>Impostazioni</button>` : '')
+    + (S.db && S.careers.length ? `<button type="button" data-act="career-new"${dis()}>Nuova carriera</button>` : '');
+}
+
+function emptyHTML() {
+  return `<div class="empty">
+    <h2>Apri la carriera del gruppo</h2>
+    <p>Indica club, categoria, stagione e budget. Poi inserisci la rosa: a mano o incollando una tabella. Da quel momento chi è invitato a questa pagina vede la stessa carriera, aggiornata in tempo reale.</p>
+    ${readOnly() ? '<p class="note">Puoi solo leggere: per creare la carriera serve essere invitati come Collaboratore.</p>' : ''}
+    <button type="button" class="main" data-act="career-new"${dis()}>Crea la carriera</button>
+  </div>`;
+}
+
+function deskHTML() {
+  const c = S.career;
+  const div = safeDivision(c);
+  const g = R.rulebook.general;
+  const act = active();
+  const st = clubState(act);
+  const prof = R.squadProfile(st);
+  const bill = sum(act.map((p) => p.wage));
+  const top = R.highestWage(act);
+  const lim = R.division(div).foreignersPerWindow;
+  const w = c.window ?? {};
+  const figs = [
+    [money(w.budgetRemaining), `budget trasferimenti residuo, su ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
+    [money(bill), c.wageBudget ? `monte ingaggi a settimana, su ${money(c.wageBudget)}` : 'monte ingaggi a settimana', c.wageBudget && bill > c.wageBudget ? 'bad' : ''],
+    [top ? money(top * g.wageCap.multipleOfHighestWage) : '–', top ? `tetto ingaggi: ${g.wageCap.multipleOfHighestWage}× il più alto (${money(top)})` : 'tetto ingaggi: serve almeno un ingaggio', ''],
+    [String(act.length), `giocatori in rosa (${g.squad.minSize}–${g.squad.maxSize} a fine finestra)`, act.length < g.squad.minSize || act.length > g.squad.maxSize ? 'warn' : ''],
+    [String(prof.young.count), `under 21 (indicazione: almeno ${prof.young.indicativeMin})`, prof.young.count < prof.young.indicativeMin ? 'warn' : ''],
+    [String(prof.experienced.count), `over 28 (indicazione: almeno ${prof.experienced.indicativeMin})`, prof.experienced.count < prof.experienced.indicativeMin ? 'warn' : ''],
+    [`${prof.loans}/${g.loansIn.maxInSquad}`, 'giocatori in prestito in rosa', prof.loans > g.loansIn.maxInSquad ? 'bad' : ''],
+    [lim == null ? String(w.foreignersSigned ?? 0) : `${w.foreignersSigned ?? 0}/${lim}`, 'stranieri extra UK/Irlanda presi in questa finestra', lim != null && (w.foreignersSigned ?? 0) > lim ? 'bad' : ''],
+  ];
+  const alerts = [
+    ...R.validateSquad(st).violations,
+    ...act.flatMap((p) => R.validateOvr(p, div).violations.map((v) => ({ ...v, message: `${p.name}: ${v.message}` }))),
+  ];
+  const bands = Object.entries(prof.byBand);
+  const maxBand = Math.max(1, ...bands.map(([, n]) => n));
+  return `<div class="desk">
+    <div>
+      <div class="pitch">${pitchSVG(act)}</div>
+      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con il miglior OVR disponibile per ruolo. I cerchi tratteggiati sono i ruoli scoperti.</p>
+    </div>
+    <div>
+      <h2>La situazione del club</h2>
+      <div class="figs">${figs.map(([b, s, k]) => `<div class="fig ${k}"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
+      <ul class="alerts">${alerts.length
+        ? alerts.map((a) => `<li class="${a.severity}">${a.severity === 'error' ? 'Vincolo: ' : 'Indicazione: '}${esc(a.message.replace(/^Indicazione: /, ''))}</li>`).join('')
+        : '<li class="clear">Nessun vincolo violato e nessuna indicazione disattesa.</li>'}</ul>
+      <div class="bars" aria-label="Rosa per fascia d'età">${bands.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><i class="${k === 'under 21' ? 'young' : ''}" style="width:${(n / maxBand) * 100}%"></i><s>${n}</s></div>`).join('')}</div>
+    </div>
+  </div>`;
+}
+
+function lineup(players) {
+  const used = new Set();
+  const out = SLOTS.map(() => null);
+  for (let pass = 0; pass < 3; pass++) {
+    SLOTS.forEach((s, i) => {
+      if (out[i] || !s.from[pass]) return;
+      const best = players.filter((p) => !used.has(p.id) && p.position === s.from[pass]).sort((a, b) => (b.ovr ?? 0) - (a.ovr ?? 0))[0];
+      if (best) { out[i] = best; used.add(best.id); }
+    });
+  }
+  return out;
+}
+
+function pitchSVG(players) {
+  const xi = lineup(players);
+  const stripes = Array.from({ length: 10 }, (_, i) => (i % 2 ? `<rect x="0" y="${i * 10.5}" width="68" height="10.5" fill="var(--pitch2)"/>` : '')).join('');
+  const L = 'fill="none" stroke="#ffffffb0" stroke-width=".35"';
+  const marks = `<rect x="1" y="1" width="66" height="103" ${L}/><line x1="1" y1="52.5" x2="67" y2="52.5" ${L}/><circle cx="34" cy="52.5" r="9.15" ${L}/>
+    <rect x="13.84" y="1" width="40.32" height="16.5" ${L}/><rect x="24.84" y="1" width="18.32" height="5.5" ${L}/>
+    <rect x="13.84" y="87.5" width="40.32" height="16.5" ${L}/><rect x="24.84" y="98.5" width="18.32" height="5.5" ${L}/>`;
+  const dots = SLOTS.map((s, i) => {
+    const p = xi[i];
+    const role = s.from[0];
+    if (!p) {
+      return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${s.x}" y="${s.y + 1}" font-size="2.6" text-anchor="middle" fill="#fff" font-weight="700">${role}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">scoperto</text></g>`;
+    }
+    const surname = String(p.name ?? '').trim().split(/\s+/).pop().slice(0, 13);
+    return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#fff"/><text x="${s.x}" y="${s.y + 1.1}" font-size="3.1" text-anchor="middle" fill="#11151c" font-weight="700">${esc(p.ovr ?? '–')}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.9" text-anchor="middle" fill="#fff" font-weight="600">${esc(surname)}</text></g>`;
+  }).join('');
+  return `<svg viewBox="0 0 68 105" role="img" aria-label="Formazione 5-3-2 con i giocatori in rosa"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
+}
+
+function squadHTML() {
+  const act = active().sort(byRole);
+  const out = S.players.filter((p) => p.status === 'out' || p.status === 'loanedOut');
+  const rows = act.map((p) => {
+    const why = lastShort(p);
+    return `<tr data-act="player" data-id="${esc(p.id)}" tabindex="0">
+      <td><b>${esc(p.name)}</b>${p.loan ? '<span class="tag">prestito</span>' : ''}${R.isForeign(p) ? '<span class="tag">extra UK/IRL</span>' : ''}</td>
+      <td><span class="pos">${esc(p.position)}</span></td>
+      <td class="num">${esc(p.age)}</td>
+      <td class="num">${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td>
+      <td class="num">${money(p.wage)}</td>
+      <td class="num">${esc(p.contractUntil ?? (p.loan ? 'prestito' : '–'))}</td>
+      <td><span class="why${why ? '' : ' none'}">${why ? esc(why) : 'già in rosa, senza motivazione'}</span></td>
+    </tr>`;
+  }).join('');
+  const outRows = out.map((p) => {
+    const ex = p.exit ?? {};
+    return `<li><time>${ex.at ? fmtDate(ex.at) : ''}</time><div><b><button type="button" class="quiet" data-act="player" data-id="${esc(p.id)}" style="padding:0;min-height:0">${esc(p.name)}</button></b><p>${esc(KIND[ex.kind] ?? 'Uscito')}${ex.fee ? ` · ${money(ex.fee)}` : ''}${ex.club ? ` · ${esc(ex.club)}` : ''} — ${esc(lastShort(p))}</p></div></li>`;
+  }).join('');
+  return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0">Rosa</h2>
+      <div class="row">
+        <button type="button" class="main" data-act="signing"${dis()}>Nuovo acquisto</button>
+        <button type="button" data-act="add-squad"${dis()}>Giocatore già in rosa</button>
+        <button type="button" data-act="paste"${dis()}>Incolla tabella</button>
+      </div>
+    </div>
+    ${act.length
+      ? `<div class="scroll"><table class="stack"><thead><tr><th>Giocatore</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Ingaggio</th><th>Contratto</th><th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
+         <p class="note" style="margin-top:8px">Tocca un giocatore per vederne la scheda, correggerla o prendere una decisione: rinnovo, cessione, svincolo, prestito.</p>`
+      : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Incolla tabella" accetta righe copiate da un foglio (nome, ruolo, età, OVR, potenziale, nazionalità, ingaggio, scadenza, altezza, piede). Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
+    ${out.length ? `<details><summary>Usciti e in prestito altrove (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}
+  </section>`;
+}
+
+function historyHTML() {
+  if (!S.events.length) return '';
+  return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
+    <h2>Decisioni</h2>
+    <ul class="log">${S.events.map((e) => `<li><time>${fmtDate(e.at)}</time><div><b>${esc(KIND[e.kind] ?? e.kind)}: ${esc(e.playerName ?? '')}</b><p>${esc(e.short ?? '')}${e.by ? ` · <span data-uid="${esc(e.by)}">un membro</span>` : ''}</p></div></li>`).join('')}</ul>
+  </section>`;
+}
+
+async function fillNames() {
+  const spans = $$('[data-uid]');
+  if (!spans.length || !S.user?.profiles) return;
+  const ids = [...new Set(spans.map((s) => s.dataset.uid))];
+  let ps = {};
+  try { ps = (await S.user.profiles(ids)) ?? {}; } catch { return; }
+  for (const s of spans) {
+    const id = s.dataset.uid;
+    s.textContent = id === S.uid ? 'tu' : (ps[id]?.name || 'un membro');
+  }
+}
+
+// ---------- dialog ----------
+
+const dlg = $('#dlg');
+
+function openDialog(html, submit, input) {
+  dlg.innerHTML = `<form id="f" novalidate>${html}</form>`;
+  onSubmit = submit;
+  onInput = input ?? null;
+  warnRules = [];
+  dlg.showModal();
+  onInput?.($('#f'));
+  $('#f input:not([type=checkbox]), #f select')?.focus();
+}
+
+function closeDialog() { dlg.close(); onSubmit = null; onInput = null; }
+
+const head = (title, sub) => `<div class="head"><div><h2 id="dlg-title" style="margin:0">${esc(title)}</h2>${sub ? `<p class="note" style="margin:4px 0 0">${esc(sub)}</p>` : ''}</div><button type="button" class="quiet" data-act="close">Chiudi</button></div>`;
+const field = (id, label, value = '', attrs = '') => `<label for="${id}">${label}<input id="${id}" value="${esc(value ?? '')}" ${attrs}></label>`;
+const select = (id, label, options, value) => `<label for="${id}">${label}<select id="${id}">${options.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+const val = (id) => $(`#${id}`)?.value.trim() ?? '';
+
+// ---------- career form ----------
+
+function careerForm(c) {
+  const isNew = !c;
+  const d = c ?? { club: '', division: 'league-one', formation: '5-3-2 contenimento', season: { number: 1, year: new Date().getFullYear() }, window: { label: 'Mercato estivo' } };
+  const divs = R.rulebook.divisionOrder.map((id) => [id, divName(id)]);
+  openDialog(`${head(isNew ? 'Nuova carriera' : 'Impostazioni della carriera', isNew ? 'Chi è invitato a questa pagina vedrà la stessa carriera.' : '')}
+    <div class="grid">
+      ${field('c-club', 'Club', d.club, 'required autocomplete="off"')}
+      ${select('c-div', 'Categoria', divs, d.division)}
+      ${field('c-num', 'Stagione n.', d.season?.number, 'type="number" min="1" inputmode="numeric"')}
+      ${field('c-year', 'Anno di inizio stagione', d.season?.year, 'type="number" min="2000" max="2100" inputmode="numeric"')}
+      ${field('c-form', 'Modulo', d.formation)}
+      ${select('c-win', 'Finestra di mercato', [['Mercato estivo', 'Mercato estivo'], ['Mercato invernale', 'Mercato invernale']], d.window?.label)}
+    </div>
+    <div class="grid">
+      ${field('c-budget', 'Budget trasferimenti (£)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
+      ${isNew ? '' : field('c-left', 'Budget residuo (£)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
+      ${field('c-wages', 'Budget ingaggi a settimana (£)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
+      ${field('c-slots', 'Slot preparatori', d.coachSlots, 'type="number" min="0" inputmode="numeric"')}
+      ${isNew ? '' : field('c-foreign', 'Stranieri presi in questa finestra', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
+      ${isNew ? '' : field('c-marquee', 'Colpi stagionali usati', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
+    </div>
+    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${isNew ? 'Crea la carriera' : 'Salva'}</button></div>`,
+  async () => {
+    if (!val('c-club') || num(val('c-budget')) == null) { toast('Servono almeno il nome del club e il budget trasferimenti.'); return; }
+    const data = {
+      club: val('c-club'), division: val('c-div'), formation: val('c-form'),
+      wageBudget: num(val('c-wages')), coachSlots: num(val('c-slots')),
+    };
+    if (isNew) {
+      const budget = num(val('c-budget'));
+      Object.assign(data, {
+        season: { number: num(val('c-num')) ?? 1, year: num(val('c-year')), marqueeUsed: 0 },
+        window: { label: val('c-win'), budgetStart: budget, budgetRemaining: budget, foreignersSigned: 0 },
+        createdBy: S.uid, createdAt: Date.now(),
+      });
+      let id = null;
+      const ok = await run(async () => { id = (await S.db.collection('careers').add(clean(data))).id; }, 'Carriera creata.');
+      if (ok) { closeDialog(); selectCareer(id); render(); }
+    } else {
+      Object.assign(data, {
+        season: { number: num(val('c-num')), year: num(val('c-year')), marqueeUsed: num(val('c-marquee')) ?? 0 },
+        window: { label: val('c-win'), budgetStart: num(val('c-budget')), budgetRemaining: num(val('c-left')), foreignersSigned: num(val('c-foreign')) ?? 0 },
+      });
+      if (await run(() => S.db.doc(`careers/${S.careerId}`).update(clean(data)), 'Impostazioni salvate.')) closeDialog();
+    }
+  });
+}
+
+// ---------- player form ----------
+
+const attrLine = (name = '', v = '') => `<div class="line attr"><input list="attr-list" aria-label="Attributo" data-k="name" value="${esc(name)}" placeholder="es. Passaggio corto"><input type="number" min="1" max="99" inputmode="numeric" aria-label="Valore" data-k="val" value="${esc(v)}"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
+const reasonLine = (r = {}) => `<div class="line"><select aria-label="Tipo di ragione" data-k="type">${REASONS.map(([v, l]) => `<option value="${v}"${r.type === v ? ' selected' : ''}>${l}</option>`).join('')}</select><input aria-label="Ragione" data-k="text" value="${esc(r.text ?? '')}" placeholder="es. passaggio corto 78: può fare il regista difensivo"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
+const ruleOptions = (sel = '') => `<option value="">nessuna regola</option>${warnRules.map((r) => `<option value="${esc(r.rule)}"${r.rule === sel ? ' selected' : ''}>${esc(r.label)}</option>`).join('')}`;
+const againstLine = (a = {}) => `<div class="line"><select aria-label="Indicazione a cui risponde" data-k="rule">${ruleOptions(a.rule)}</select><input aria-label="Nonostante" data-k="text" value="${esc(a.text ?? '')}" placeholder="es. ha 31 anni, ma serve esperienza in difesa"><button type="button" class="quiet" data-act="del-line" aria-label="Rimuovi">✕</button></div>`;
+
+function rationaleHTML() {
+  return `<fieldset><legend>Motivazione: perché questo giocatore</legend>
+    <p class="note" style="margin:0">Le ragioni concrete, legate ai suoi numeri: prezzo, ingaggio, fit col ruolo con gli attributi che lo dimostrano.</p>
+    <div class="lines" id="reasons">${reasonLine()}</div>
+    <div><button type="button" class="quiet" data-act="add-reason">+ Aggiungi ragione</button></div>
+    <h3 style="margin:6px 0 0">Nonostante</h3>
+    <p class="note" style="margin:0">Cosa si accetta lo stesso. Ogni indicazione disattesa va motivata qui, scegliendo la regola a cui risponde.</p>
+    <div class="lines" id="against"></div>
+    <div><button type="button" class="quiet" data-act="add-against">+ Aggiungi</button></div>
+    <label for="short">Forma breve, riportata in ogni decisione futura<input id="short" maxlength="150" autocomplete="off"></label>
+    <div class="row"><button type="button" class="quiet" data-act="compose-short">Componi dalle ragioni</button><span class="note" id="short-n">0/150</span></div>
+  </fieldset>`;
+}
+
+function readRationale() {
+  const reasons = $$('#reasons .line').map((l) => ({ type: $('[data-k=type]', l).value, text: $('[data-k=text]', l).value.trim() })).filter((r) => r.text);
+  const against = $$('#against .line').map((l) => ({ rule: $('[data-k=rule]', l).value || undefined, text: $('[data-k=text]', l).value.trim() })).filter((a) => a.text);
+  return { reasons, against, short: val('short') };
+}
+
+function composeShort(name) {
+  const r = readRationale();
+  let s = `${name ? name + ': ' : ''}${r.reasons.map((x) => x.text).join(', ')}${r.against.length ? ', nonostante ' + r.against.map((x) => x.text).join(', ') : ''}`;
+  if (s.length > 150) s = s.slice(0, 149) + '…';
+  $('#short').value = s;
+  $('#short-n').textContent = `${s.length}/150`;
+}
+
+function historyBlock(p) {
+  if (!p.rationales?.length) return '';
+  return `<div class="hist"><h3>Motivazioni</h3>${p.rationales.map((r) => `<p><b>${esc(KIND[r.kind] ?? r.kind)}${r.at ? ` · ${fmtDate(r.at)}` : ''}</b> — ${esc(r.short)}</p>${r.reasons?.length ? `<p class="note">Perché: ${r.reasons.map((x) => esc(x.text)).join('; ')}</p>` : ''}${r.against?.length ? `<p class="note">Nonostante: ${r.against.map((x) => esc(x.text)).join('; ')}</p>` : ''}`).join('')}</div>`;
+}
+
+function showChecks(res, extra = []) {
+  const vs = [...res.violations, ...extra];
+  warnRules = vs.filter((v) => v.severity === 'warning').map((v) => ({ rule: v.rule, label: v.message.replace(/^Indicazione: /, '').slice(0, 70) }));
+  $('#checks').innerHTML = vs.length
+    ? vs.map((v) => `<li class="${v.severity}">${v.severity === 'error' ? 'Vincolo, blocca: ' : 'Indicazione, va motivata: '}${esc(v.message.replace(/^Indicazione: /, ''))}</li>`).join('')
+    : '<li class="clear">Tutti i controlli sono rispettati.</li>';
+  for (const s of $$('#against [data-k=rule]')) {
+    if (document.activeElement === s) continue;
+    const cur = s.value;
+    s.innerHTML = ruleOptions(cur);
+  }
+}
+
+function playerFields(p = {}, mode) {
+  const divs = [['', '–'], ...R.rulebook.divisionOrder.map((id) => [id, divName(id)]), ['other', 'Altro campionato']];
+  return `<div class="grid">
+      ${field('p-name', 'Nome', p.name, 'required autocomplete="off"')}
+      ${select('p-pos', 'Ruolo', POSITIONS.map((x) => [x, x]), p.position ?? 'DC')}
+      ${field('p-alt', 'Ruoli alternativi', p.altPositions, 'placeholder="es. TS, CDC"')}
+      ${field('p-age', 'Età', p.age, 'type="number" min="14" max="45" inputmode="numeric" required')}
+      ${field('p-nat', 'Nazionalità (codice)', p.nationality ?? 'ENG', 'list="nat-list" autocomplete="off"')}
+      ${field('p-ovr', 'OVR', p.ovr, 'type="number" min="1" max="99" inputmode="numeric"')}
+      ${field('p-pot', 'Potenziale', p.potential, 'type="number" min="1" max="99" inputmode="numeric"')}
+      ${field('p-h', 'Altezza (cm)', p.height, 'type="number" min="150" max="215" inputmode="numeric"')}
+      ${select('p-foot', 'Piede', [['Destro', 'Destro'], ['Sinistro', 'Sinistro']], p.foot ?? 'Destro')}
+      ${field('p-wage', 'Ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}
+      ${field('p-value', 'Valore di mercato (£)', p.value, 'type="number" min="0" inputmode="numeric"')}
+      ${mode === 'signing' ? '' : field('p-until', 'Contratto fino al', p.contractUntil, 'type="number" min="2000" max="2100" inputmode="numeric"')}
+    </div>
+    <datalist id="nat-list">${NATIONS.map((n) => `<option value="${n}">`).join('')}</datalist>
+    <fieldset><legend>Prestito</legend>
+      <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="p-loan" style="width:22px;min-height:22px"${p.loan ? ' checked' : ''}> In prestito da un altro club</label>
+      <div class="grid">${field('p-lclub', 'Club proprietario', p.loan?.parentClub)}${select('p-ldiv', 'Campionato del club', divs, p.loan?.parentDivision ?? '')}</div>
+    </fieldset>
+    <fieldset><legend>Attributi chiave del ruolo</legend>
+      <p class="note" style="margin:0">Sono i numeri su cui si basa il fit: le motivazioni li citano.</p>
+      <div class="lines" id="attrs">${Object.entries(p.attributes ?? {}).map(([k, v]) => attrLine(k, v)).join('')}</div>
+      <div class="row"><button type="button" class="quiet" data-act="suggest-attrs">Suggerisci per il ruolo</button><button type="button" class="quiet" data-act="add-attr">+ Aggiungi attributo</button></div>
+      <datalist id="attr-list">${ATTRS.map((a) => `<option value="${esc(a)}">`).join('')}</datalist>
+    </fieldset>`;
+}
+
+function readPlayer() {
+  const loan = $('#p-loan').checked ? { parentClub: val('p-lclub'), parentDivision: val('p-ldiv') || undefined } : null;
+  const attributes = Object.fromEntries($$('#attrs .line').map((l) => [$('[data-k=name]', l).value.trim(), num($('[data-k=val]', l).value)]).filter(([k, v]) => k && v != null));
+  return {
+    name: val('p-name'), position: val('p-pos'), altPositions: val('p-alt'), age: num(val('p-age')),
+    nationality: val('p-nat').toUpperCase(), ovr: num(val('p-ovr')), potential: num(val('p-pot')),
+    height: num(val('p-h')), foot: val('p-foot'), wage: num(val('p-wage')), value: num(val('p-value')),
+    contractUntil: $('#p-until') ? num(val('p-until')) : undefined, loan, attributes,
+  };
+}
+
+function squadForm(p) {
+  const isNew = !p;
+  openDialog(`${head(isNew ? 'Giocatore già in rosa' : p.name, isNew ? 'Per i giocatori che hai già: senza controlli di mercato e senza motivazione.' : 'Scheda del giocatore')}
+    ${playerFields(p ?? {}, 'squad')}
+    ${p ? historyBlock(p) : ''}
+    <div class="foot">
+      <div class="row">${p ? `<button type="button" data-act="decide" data-id="${esc(p.id)}"${dis()}>${p.status === 'loanedOut' ? 'Rientro dal prestito' : 'Decisione: rinnovo, cessione…'}</button><button type="button" class="danger" data-act="delete" data-id="${esc(p.id)}"${dis()}>Elimina</button>` : ''}</div>
+      <button type="submit" class="main"${dis()}>Salva</button>
+    </div>`,
+  async () => {
+    const d = readPlayer();
+    if (!d.name || d.age == null) { toast('Servono almeno nome ed età.'); return; }
+    if (isNew) {
+      const ok = await run(() => S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...d, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid })), `${d.name} aggiunto alla rosa.`);
+      if (ok) closeDialog();
+    } else {
+      const ok = await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ ...d, loan: d.loan, updatedAt: Date.now() })), 'Scheda salvata.');
+      if (ok) closeDialog();
+    }
+  });
+}
+
+// ---------- signing ----------
+
+function signingForm() {
+  const c = S.career;
+  openDialog(`${head('Nuovo acquisto', `${c.window?.label ?? 'Finestra'} · budget residuo ${money(c.window?.budgetRemaining)}`)}
+    <fieldset><legend>Operazione</legend>
+      <div class="grid">
+        ${select('o-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata'], ['promotion', "Promozione dall'Academy"]], 'transfer')}
+        ${field('o-fee', 'Costo del cartellino (£)', '', 'type="number" min="0" inputmode="numeric"')}
+        ${field('o-years', 'Anni di contratto', '', 'type="number" min="1" max="5" inputmode="numeric"')}
+      </div>
+      <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="o-marquee" style="width:22px;min-height:22px"> Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS</label>
+    </fieldset>
+    ${playerFields({}, 'signing')}
+    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
+    ${rationaleHTML()}
+    <div class="foot"><span class="note">Gli acquisti con un vincolo violato non si registrano.</span><button type="submit" class="main"${dis()}>Registra l'acquisto</button></div>`,
+  saveSigning, (f) => showChecks(...signingCheck()));
+}
+
+function readOp() {
+  return { kind: val('o-kind'), fee: num(val('o-fee')) ?? 0, years: num(val('o-years')), marquee: $('#o-marquee').checked };
+}
+
+function signingCheck() {
+  const p = readPlayer();
+  const op = readOp();
+  if (op.kind === 'loanIn' && !$('#p-loan').checked) { $('#p-loan').checked = true; p.loan = { parentClub: val('p-lclub'), parentDivision: val('p-ldiv') || undefined }; }
+  const st = clubState();
+  const res = R.validateSigning(st, { player: { ...p, age: p.age ?? 0 }, fee: op.fee, wage: p.wage ?? 0, years: p.loan ? null : op.years, marquee: op.marquee });
+  const extra = [];
+  if (op.kind === 'promotion' && p.age != null) extra.push(...R.validatePromotion({ age: p.age }).violations);
+  if (!p.loan && op.years == null) extra.push({ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di contratto.' });
+  return [res, extra];
+}
+
+async function saveSigning() {
+  const c = S.career;
+  const p = readPlayer();
+  const op = readOp();
+  if (!p.name || p.age == null) { toast('Servono almeno nome ed età.'); return; }
+  const [res, extra] = signingCheck();
+  const all = { ok: res.ok && !extra.some((v) => v.severity === 'error'), violations: [...res.violations, ...extra] };
+  if (!all.ok) { toast('Ci sono vincoli violati: correggi l\'operazione prima di registrarla.'); return; }
+  const rat = readRationale();
+  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questo giocatore?'); return; }
+  const missing = R.missingJustifications(all, rat);
+  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message.replace(/^Indicazione: /, '')).join(' ')}`); return; }
+  if (!rat.short) composeShort(p.name);
+  rat.short = val('short');
+  const top = R.highestWage(active());
+  const usedMarquee = op.marquee && top > 0 && (p.wage ?? 0) > top * R.rulebook.general.wageCap.multipleOfHighestWage;
+  const foreign = op.kind !== 'promotion' && R.isForeign(p);
+  const now = Date.now();
+  const rationale = { kind: op.kind, at: now, by: S.uid, ...rat };
+  const doc = {
+    ...p, status: 'active', addedAs: 'signing',
+    contractUntil: p.loan ? null : (c.season?.year ?? new Date().getFullYear()) + op.years,
+    acquired: { kind: op.kind, fee: op.fee, years: p.loan ? null : op.years, marquee: usedMarquee, window: c.window?.label, season: c.season?.number, at: now },
+    rationales: [rationale], createdAt: now, by: S.uid,
+  };
+  const ok = await run(async () => {
+    const ref = await S.db.collection(`careers/${S.careerId}/players`).add(clean(doc));
+    await S.db.doc(`careers/${S.careerId}`).update({
+      window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - op.fee, foreignersSigned: (c.window?.foreignersSigned ?? 0) + (foreign ? 1 : 0) },
+      season: { marqueeUsed: (c.season?.marqueeUsed ?? 0) + (usedMarquee ? 1 : 0) },
+    });
+    await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee });
+  }, `${p.name}: acquisto registrato.`);
+  if (ok) closeDialog();
+}
+
+// ---------- decisions on a player: renewal, sale, release, loan out, return ----------
+
+function decisionForm(p) {
+  const c = S.career;
+  if (p.status === 'loanedOut') {
+    openDialog(`${head(`${p.name}: rientro dal prestito`)}<p>Il giocatore torna in rosa.</p><div class="foot"><span></span><button type="submit" class="main"${dis()}>Conferma il rientro</button></div>`, async () => {
+      const ok = await run(async () => {
+        await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update({ status: 'active', exit: null });
+        await addEvent({ type: 'decision', kind: 'return', playerId: p.id, playerName: p.name, short: 'Rientro dal prestito' });
+      }, `${p.name} è rientrato.`);
+      if (ok) closeDialog();
+    });
+    return;
+  }
+  openDialog(`${head(`Decisione su ${p.name}`, `${p.position} · ${p.age} anni · OVR ${p.ovr ?? '–'} · ${money(p.wage)} a settimana · contratto fino al ${p.contractUntil ?? '–'}`)}
+    ${historyBlock(p) || '<p class="note">Nessuna motivazione registrata: era già in rosa.</p>'}
+    <fieldset><legend>Decisione</legend>
+      <div class="grid">
+        ${select('d-kind', 'Tipo', [['renewal', 'Rinnovo'], ['sale', 'Cessione'], ['release', 'Svincolo'], ['loanOut', 'Prestito in uscita']], 'renewal')}
+        <div data-for="renewal">${field('d-years', 'Anni di rinnovo', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
+        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-fee', 'Incasso (£)', '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
+        <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', '')}</div>
+      </div>
+    </fieldset>
+    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
+    ${rationaleHTML()}
+    <p class="note" style="margin:0">Se c'erano motivazioni, di' anche se le ragioni originali valgono ancora.</p>
+    <div class="foot"><span></span><button type="submit" class="main"${dis()}>Registra la decisione</button></div>`,
+  () => saveDecision(p), () => { toggleKind(); showChecks(decisionCheck(p)); });
+  dlg.dataset.player = p.name;
+}
+
+function toggleKind() {
+  const k = val('d-kind');
+  for (const el of $$('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k);
+}
+
+function decisionCheck(p) {
+  const k = val('d-kind');
+  if (k === 'renewal') {
+    const years = num(val('d-years'));
+    const others = active().filter((x) => x.id !== p.id);
+    const v = [
+      ...(years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di rinnovo.' }] : R.validateContract({ age: p.age, years }).violations),
+      ...R.validateWage({ wage: num(val('d-wage')) ?? p.wage ?? 0 }, clubState(others)).violations,
+    ];
+    return { ok: !v.some((x) => x.severity === 'error'), violations: v };
+  }
+  if (k === 'sale') return R.validateYouthSale({ age: p.age, sellOnPercent: num(val('d-sellon')) });
+  return { ok: true, violations: [] };
+}
+
+async function saveDecision(p) {
+  const c = S.career;
+  const k = val('d-kind');
+  const res = decisionCheck(p);
+  if (!res.ok) { toast('Ci sono vincoli violati: correggi la decisione prima di registrarla.'); return; }
+  const rat = readRationale();
+  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questa decisione?'); return; }
+  const missing = R.missingJustifications(res, rat);
+  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message).join(' ')}`); return; }
+  if (!rat.short) composeShort(p.name);
+  rat.short = val('short');
+  const now = Date.now();
+  const rationales = [...(p.rationales ?? []), { kind: k, at: now, by: S.uid, ...rat }];
+  const ref = S.db.doc(`careers/${S.careerId}/players/${p.id}`);
+  let patch;
+  let fee = 0;
+  if (k === 'renewal') {
+    patch = { wage: num(val('d-wage')) ?? p.wage, contractUntil: (c.season?.year ?? new Date().getFullYear()) + num(val('d-years')), rationales };
+  } else {
+    fee = k === 'sale' ? num(val('d-fee')) ?? 0 : 0;
+    patch = { status: k === 'loanOut' ? 'loanedOut' : 'out', exit: { kind: k, fee, sellOn: num(val('d-sellon')), club: val('d-club') || undefined, window: c.window?.label, season: c.season?.number, at: now }, rationales };
+  }
+  const ok = await run(async () => {
+    await ref.update(clean(patch));
+    if (fee) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) + fee } });
+    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee });
+  }, `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
+  if (ok) closeDialog();
+}
+
+// ---------- paste a table ----------
+
+const HEADERS = {
+  name: ['nome', 'giocatore', 'name', 'player'], position: ['ruolo', 'pos', 'posizione', 'position'], age: ['età', 'eta', 'age'],
+  ovr: ['ovr', 'overall', 'val'], potential: ['pot', 'potenziale', 'potential'], nationality: ['naz', 'nazionalità', 'nazionalita', 'nation', 'nationality'],
+  wage: ['ingaggio', 'stipendio', 'wage'], contractUntil: ['contratto', 'scadenza', 'contract'], height: ['altezza', 'alt', 'height'], foot: ['piede', 'foot'],
+};
+const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
+
+function parseTable(text) {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return [];
+  const sep = lines[0].includes('\t') ? '\t' : lines[0].includes(';') ? ';' : ',';
+  const rows = lines.map((l) => l.split(sep).map((c) => c.trim()));
+  const first = rows[0].map((c) => c.toLowerCase());
+  const isHeader = first.some((c) => Object.values(HEADERS).some((a) => a.includes(c)));
+  const cols = isHeader ? first.map((c) => Object.keys(HEADERS).find((k) => HEADERS[k].includes(c)) ?? null) : DEFAULT_COLS;
+  const digits = (s) => num(String(s ?? '').replace(/[^\d]/g, ''));
+  return (isHeader ? rows.slice(1) : rows).map((r) => {
+    const o = {};
+    cols.forEach((k, i) => { if (k) o[k] = r[i]; });
+    const pos = String(o.position ?? '').toUpperCase();
+    let h = String(o.height ?? '').replace(',', '.');
+    h = num(h.replace(/[^\d.]/g, ''));
+    return {
+      name: o.name ?? '', position: POSITIONS.includes(pos) ? pos : (EN_POS[pos] ?? pos),
+      age: digits(o.age), ovr: digits(o.ovr), potential: digits(o.potential),
+      nationality: String(o.nationality ?? '').toUpperCase() || undefined, wage: digits(o.wage), contractUntil: digits(o.contractUntil),
+      height: h == null ? null : h < 3 ? Math.round(h * 100) : Math.round(h),
+      foot: /sin|left|^s$/i.test(o.foot ?? '') ? 'Sinistro' : o.foot ? 'Destro' : undefined,
+      attributes: {},
+    };
+  }).filter((p) => p.name && p.age != null);
+}
+
+function pasteForm() {
+  openDialog(`${head('Incolla la rosa', 'Una riga per giocatore, copiata da un foglio di calcolo o scritta a mano.')}
+    <label for="t-text">Righe da importare<textarea id="t-text" rows="8" placeholder="Nome;Ruolo;Età;OVR;POT;Naz;Ingaggio;Contratto;Altezza;Piede&#10;Mario Rossi;DC;27;67;70;ENG;6500;2028;188;Destro"></textarea></label>
+    <p class="note" style="margin:0">Separatore: tabulazione, punto e virgola o virgola. Con una riga d'intestazione l'ordine delle colonne è libero; senza, vale l'ordine dell'esempio. Ruoli anche in inglese (CB, ST…).</p>
+    <div id="t-prev"></div>
+    <div class="foot"><span></span><button type="submit" class="main" id="t-go" disabled>Importa</button></div>`,
+  async () => {
+    const list = parseTable(val('t-text'));
+    if (!list.length || readOnly()) return;
+    $('#t-go').disabled = true;
+    const ok = await run(async () => {
+      for (const [i, p] of list.entries()) {
+        $('#t-go').textContent = `Importo ${i + 1} di ${list.length}…`;
+        await S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...p, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid }));
+      }
+    }, `${list.length} giocatori importati.`);
+    if (ok) closeDialog();
+  },
+  () => {
+    const list = parseTable(val('t-text'));
+    $('#t-go').disabled = !list.length || readOnly();
+    $('#t-go').textContent = list.length ? `Importa ${list.length} giocatori` : 'Importa';
+    $('#t-prev').innerHTML = list.length
+      ? `<div class="scroll"><table><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR</th><th>Naz</th></tr></thead><tbody>${list.slice(0, 8).map((p) => `<tr><td>${esc(p.name)}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}</td><td>${esc(p.nationality ?? '')}</td></tr>`).join('')}</tbody></table></div>${list.length > 8 ? `<p class="note">…e altri ${list.length - 8}.</p>` : ''}`
+      : '';
+  });
+}
+
+// ---------- events ----------
+
+const player = (id) => S.players.find((p) => p.id === id);
+
+const ACTIONS = {
+  close: () => closeDialog(),
+  'career-new': () => careerForm(null),
+  'career-edit': () => S.career && careerForm(S.career),
+  'add-squad': () => squadForm(null),
+  signing: () => signingForm(),
+  paste: () => pasteForm(),
+  player: (b) => { const p = player(b.dataset.id); if (p) squadForm(p); },
+  decide: (b) => { const p = player(b.dataset.id); if (p) decisionForm(p); },
+  delete: async (b) => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: elimina la scheda'; return; }
+    const p = player(b.dataset.id);
+    if (p && await run(() => S.db.doc(`careers/${S.careerId}/players/${p.id}`).delete(), `${p.name} eliminato.`)) closeDialog();
+  },
+  'del-line': (b) => { b.closest('.line').remove(); onInput?.($('#f')); },
+  'add-attr': () => $('#attrs').insertAdjacentHTML('beforeend', attrLine()),
+  'suggest-attrs': () => {
+    const have = new Set($$('#attrs [data-k=name]').map((i) => i.value.trim()));
+    for (const a of ROLE_ATTRS[val('p-pos')] ?? []) if (!have.has(a)) $('#attrs').insertAdjacentHTML('beforeend', attrLine(a));
+  },
+  'add-reason': () => $('#reasons').insertAdjacentHTML('beforeend', reasonLine()),
+  'add-against': () => $('#against').insertAdjacentHTML('beforeend', againstLine()),
+  'compose-short': () => composeShort($('#p-name') ? val('p-name') : dlg.dataset.player),
+};
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act]');
+  if (!b || b.disabled) return;
+  if (b.tagName === 'TR' && e.target.closest('button,a')) return;
+  ACTIONS[b.dataset.act]?.(b, e);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.matches?.('tr[data-act]')) ACTIONS.player(e.target);
+});
+document.addEventListener('change', (e) => {
+  if (e.target.id === 'career-select') { selectCareer(e.target.value); render(); }
+});
+dlg.addEventListener('input', () => {
+  const s = $('#short');
+  if (s) $('#short-n').textContent = `${s.value.length}/150`;
+  onInput?.($('#f'));
+});
+dlg.addEventListener('change', () => onInput?.($('#f')));
+dlg.addEventListener('submit', (e) => {
+  e.preventDefault();
+  onSubmit?.();
+});
+dlg.addEventListener('close', () => { onSubmit = null; onInput = null; });

@@ -6,11 +6,43 @@ The plan is ordered so that the risky parts are checked first and every phase en
 
 One HTML/JS artifact using three platform features:
 
-- **db** — a private space per user holding their careers; not even the owner can read it.
-- **user** — identifies who is using the app, so we know where to store their data.
+- **db** — the career data. Each artifact has its own database.
+- **user** — identifies who is using the app (for the decision log and per-user preferences).
 - **sample** — calls to Claude. Each call starts from scratch, with no memory of previous ones, and accepts page functions as tools.
 
 Stateless calls are an advantage: the model never depends on chat history. Each call gets the DoF prompt, a compact, validated snapshot of the club and the task at hand.
+
+### One artifact per group
+
+A career can be shared by a group of players (e.g. two friends running the same club). Database rules grant access by role, not by person, so groups are isolated by giving **each group its own copy of the artifact**, with only its members invited as Contributors. Same code everywhere; updates are republished to every copy.
+
+Inside an artifact, careers live in the shared area of the database (not in `data/users/`, which nobody else can read), so every member sees the same club live:
+
+```
+careers/{careerId}                      club, season, division, formation, settings, members
+careers/{careerId}/players/{playerId}   one document per player
+careers/{careerId}/windows/{windowId}   budget, foreigners signed, phase
+careers/{careerId}/candidates/{id}
+careers/{careerId}/academy/{id}
+careers/{careerId}/events/{eventId}     one document per decision or operation, with author
+careers/{careerId}/notes/{noteId}       the DoF's notebook (see Memory)
+careers/{careerId}/logs/{windowId}      end-of-window log (summary)
+data/users/{userId}/...                 personal preferences only
+```
+
+One document per item, never a whole list in one document: a write replaces the whole document, so two members editing at once would overwrite each other. Pages subscribe with `onSnapshot` to see each other's changes.
+
+### Memory
+
+The model has no memory between calls: memory is data the app stores and puts back into each call. Three layers:
+
+1. **Facts (state)** — squad, contracts, wages, budget, loans, academy, staff. Stored as documents, kept up to date by the app, never by the model. Each call gets a compact snapshot computed by code (e.g. the squad as a short table, budget left, highest wage, quotas, foreigners signed this window), plus tools (`get_club_state`, `get_player`, …) for details on demand.
+2. **History (events)** — every decision and operation as one document: who, when, what, why (the DoF's reasoning in one line). The app sends only what the task needs: the current window's events in full, older ones through the end-of-window logs.
+3. **The DoF's notebook (judgment)** — what the model itself wants to remember and that is not a fact: plans ("sell X in January if an offer ≥ 1.5× value arrives"), promises ("Y is a starter this season"), watchlists, the reasons behind a strategy. The model writes it through a tool (`add_note`, `close_note`), with a size limit, so it stays short. Open notes go into every call.
+
+At window close the app generates the **end-of-window log** (squad, budget, wage bill, highest wage, active loans, sell-on clauses, academy prospects), and the model adds a short summary of the window and closes notes that no longer apply. That log is the long-term memory: next season, the model reads logs, not hundreds of events.
+
+Each phase builds its own context: e.g. negotiations get the snapshot, the gaps decided in the analysis, the open notes and the candidates; the academy report gets only the academy, the targets and the academy notes.
 
 ## Phase 0 — Feasibility test (one evening)
 
@@ -43,12 +75,7 @@ The core of the app; independent of Claude.
 
 ## Phase 2 — Data & base UI
 
-Data model: one document per item, since lists in a single document would grow too large.
-
-- `career`: club, season, division, formation, settings
-- `players`: identity, position, OVR, potential, height, foot, nationality, contract, wage, loan, sell-on %
-- `windows`: starting and remaining budget, foreigners signed, current phase
-- `candidates`, `events` (decision history), `academy`
+Data model as in *One artifact per group* above (one document per item). Player fields: identity, position, OVR, potential, height, foot, nationality, contract, wage, loan, sell-on %.
 
 Screens:
 

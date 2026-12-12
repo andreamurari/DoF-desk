@@ -32,3 +32,4 @@ The original prompt leaves some rules open. The rules engine (`src/rules/ruleboo
 ## Platform
 
 - **Players must be invited as Contributors, not Viewers.** The phase 0 test showed that a Viewer cannot write to the database, not even to their own private space, whatever the rules say (2026-12-12).
+- **One artifact per group.** A career can be shared by several players. Database rules work by role, not by person, so each group gets its own copy of the artifact; careers live in the shared area (`careers/...`), not in private user spaces (2026-12-12).

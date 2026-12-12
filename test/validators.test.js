@@ -187,7 +187,7 @@ describe('justifying indicative rules', () => {
   test('a warning must be answered in the rationale', () => {
     assert.equal(res.ok, true);
     assert.deepEqual(R.missingJustifications(res, { against: [] }).map((v) => v.rule), ['ovr.cap']);
-    assert.deepEqual(R.missingJustifications(res, { against: [{ text: 'OVR sopra il cap ma a parametro zero', rule: 'ovr.cap' }] }), []);
+    assert.deepEqual(R.missingJustifications(res, { against: [{ text: 'OVR above the cap, but a free transfer', rule: 'ovr.cap' }] }), []);
   });
   test('errors are not justifiable', () => {
     const bad = R.validateSigning(state, { player: player(30), wage: 6000, years: 3 });

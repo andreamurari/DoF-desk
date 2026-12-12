@@ -35,7 +35,7 @@ artifact/   the phase 0 feasibility test page
 scripts/    build.mjs: assembles dist/ with the artifact's published layout
 src/rules/  rules engine: rulebook.json + validators.js (pure JS, no platform code)
 test/       automated tests for the rules engine (npm test)
-prompt/     the original chat prompt, kept as a reference
+prompt/     the original chat prompt (Italian) and its English translation
 docs/       development plan, rule decisions, CSV import guide and template
 ```
 

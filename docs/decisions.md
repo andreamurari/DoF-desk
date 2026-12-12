@@ -18,17 +18,17 @@ Defaults where the prompt gives a range; change them in `src/rules/rulebook.json
 
 | Rule | Tier | Prompt says | Value | Notes |
 |---|---|---|---|---|
-| Contract, under 23 | fixed | "fino a 4-5 anni" | max **5** | |
-| Contract, over 33 | fixed | "over 30 max 2, over 33 solo 1" | 30-32 → 2 years, **33+** → 1 year | follows the convention above |
-| Foreigners, Championship | fixed | "massimo 3-4 per sessione" | max **3** | |
-| Scouts' stars, Championship | fixed | "max 3-4 stelle" | max **4** | |
-| Scouts, League One / Championship | fixed | "1-2", "2-3" osservatori | max **2** / max **3** | treated as maximums |
-| Academy "limite" vs "target" | fixed | the same numbers (78/82/86) are called both | a **ceiling** on the average potential | |
-| Marquee wage ("colpo stagionale") | fixed | "salvo ok esplicito del DS" | **1 per season** | |
-| Squad size | fixed at close, indicative during the window | "24-26 giocatori" | **24-26** | |
-| Under-21 quota | indicative | "almeno 4-5" | **4** | strong warning at close below 2 |
-| Over-28 quota | indicative | "almeno 4-5" | **4** | over 28 = 28 or older; strong warning at close below 2 |
-| OVR cap | indicative | "scale indicative, si possono superare per occasioni vantaggiose" | per division | |
+| Contract, under 23 | fixed | "up to 4-5 years" | max **5** | |
+| Contract, over 33 | fixed | "over 30 max 2, over 33 only 1" | 30-32 → 2 years, **33+** → 1 year | follows the convention above |
+| Foreigners, Championship | fixed | "max 3-4 per window" | max **3** | |
+| Scouts' stars, Championship | fixed | "max 3-4 stars" | max **4** | |
+| Scouts, League One / Championship | fixed | "1-2", "2-3" scouts | max **2** / max **3** | treated as maximums |
+| Academy "limit" vs "target" | fixed | the same numbers (78/82/86) are called both | a **ceiling** on the average potential | |
+| Marquee wage (season's marquee signing) | fixed | "unless the DoF explicitly approves" | **1 per season** | |
+| Squad size | fixed at close, indicative during the window | "24-26 players" | **24-26** | |
+| Under-21 quota | indicative | "at least 4-5" | **4** | strong warning at close below 2 |
+| Over-28 quota | indicative | "at least 4-5" | **4** | over 28 = 28 or older; strong warning at close below 2 |
+| OVR cap | indicative | "indicative scales, can be exceeded for real bargains" | per division | |
 | Sell-on for young players | indicative | "10-20%" | **10-20%**, under 21 only | |
 
 ## Left to the model (not enforced in code)

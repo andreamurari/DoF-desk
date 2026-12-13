@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, bestEleven, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -61,14 +61,11 @@ function normalizePlayer(p) {
   return o;
 }
 const NATIONS = ['ENG', 'SCO', 'WAL', 'NIR', 'IRL', 'NED', 'BEL', 'DEN', 'NOR', 'SWE', 'FIN', 'ISL', 'FRA', 'GER', 'ESP', 'ITA', 'POR', 'AUT', 'SUI', 'USA', 'CAN', 'AUS', 'JAM', 'NGA', 'GHA'];
-// 5-3-2 drawn on a 68 x 105 pitch, attack at the top. `from`: positions that can fill the slot, best match first.
-const SLOTS = [
-  { from: ['ATT', 'AS', 'COC'], x: 24, y: 20 }, { from: ['ATT', 'AD', 'COC'], x: 44, y: 20 },
-  { from: ['TS', 'ES'], x: 7, y: 50 }, { from: ['CC', 'COC', 'CDC'], x: 20, y: 44 }, { from: ['CC', 'COC', 'CDC'], x: 48, y: 44 }, { from: ['TD', 'ED'], x: 61, y: 50 },
-  { from: ['CDC', 'CC'], x: 34, y: 58 },
-  { from: ['DC'], x: 16, y: 78 }, { from: ['DC'], x: 34, y: 81 }, { from: ['DC'], x: 52, y: 78 },
-  { from: ['POR'], x: 34, y: 97 },
-];
+// Where each role of the 5-3-2 (ROLE_SLOTS in dof.js) sits on a 68 x 105 pitch, attack at the top.
+const PITCH = {
+  'ATT-S': [24, 20], 'ATT-D': [44, 20], TS: [7, 50], 'CC-S': [20, 44], 'CC-D': [48, 44], TD: [61, 50],
+  CDC: [34, 58], 'DC-S': [16, 78], 'DC-C': [34, 81], 'DC-D': [52, 78], POR: [34, 97],
+};
 
 const S = {
   db: null, user: null, uid: null, myName: '', names: {}, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null,
@@ -345,7 +342,7 @@ function deskHTML() {
   return `<div class="desk">
     <div>
       <div class="pitch">${pitchSVG(act)}</div>
-      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con il miglior OVR disponibile per ruolo. I cerchi tratteggiati sono i ruoli scoperti.</p>
+      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con la formazione che massimizza il fit di ruolo (0-99, nel cerchio): ognuno in un solo ruolo. Bordo arancione: adattato o con un attributo indispensabile sotto soglia (tocca il cerchio per i dettagli). Tratteggiato: ruolo scoperto.</p>
     </div>
     <div>
       <h2>La situazione del club</h2>
@@ -371,34 +368,24 @@ function standingHTML(div) {
   return `<p class="standing ${cls}"><b>${esc(us.pos)}°</b> ${esc(zone)} · ${esc(us.pts)} pt${us.played ? ` dopo ${esc(us.played)} giornate` : ''} · GF ${esc(us.gf ?? '–')} GS ${esc(us.ga ?? '–')}<span class="note"> · classifica di ${esc(PHASE_LABEL[rep.phase] ?? '')}, ${fmtDate(rep.at)}</span></p>`;
 }
 
-function lineup(players) {
-  const used = new Set();
-  const out = SLOTS.map(() => null);
-  for (let pass = 0; pass < 3; pass++) {
-    SLOTS.forEach((s, i) => {
-      if (out[i] || !s.from[pass]) return;
-      const best = players.filter((p) => !used.has(p.id) && p.position === s.from[pass]).sort((a, b) => (b.ovr ?? 0) - (a.ovr ?? 0))[0];
-      if (best) { out[i] = best; used.add(best.id); }
-    });
-  }
-  return out;
-}
-
 function pitchSVG(players) {
-  const xi = lineup(players);
+  const xi = bestEleven(players);
   const stripes = Array.from({ length: 10 }, (_, i) => (i % 2 ? `<rect x="0" y="${i * 10.5}" width="68" height="10.5" fill="var(--pitch2)"/>` : '')).join('');
   const L = 'fill="none" stroke="#ffffffb0" stroke-width=".35"';
   const marks = `<rect x="1" y="1" width="66" height="103" ${L}/><line x1="1" y1="52.5" x2="67" y2="52.5" ${L}/><circle cx="34" cy="52.5" r="9.15" ${L}/>
     <rect x="13.84" y="1" width="40.32" height="16.5" ${L}/><rect x="24.84" y="1" width="18.32" height="5.5" ${L}/>
     <rect x="13.84" y="87.5" width="40.32" height="16.5" ${L}/><rect x="24.84" y="98.5" width="18.32" height="5.5" ${L}/>`;
-  const dots = SLOTS.map((s, i) => {
-    const p = xi[i];
-    const role = s.from[0];
+  const dots = xi.map(({ slot, p, fit }) => {
+    const [x, y] = PITCH[slot.id];
+    const role = slot.id.replace('-S', ' sx').replace('-C', ' c').replace('-D', ' dx');
     if (!p) {
-      return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${s.x}" y="${s.y + 1}" font-size="2.6" text-anchor="middle" fill="#fff" font-weight="700">${role}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">scoperto</text></g>`;
+      return `<g><circle cx="${x}" cy="${y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${x}" y="${y + 1}" font-size="2.3" text-anchor="middle" fill="#fff" font-weight="700">${esc(role)}</text><text x="${x}" y="${y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">scoperto</text></g>`;
     }
     const surname = String(p.name ?? '').trim().split(/\s+/).pop().slice(0, 13);
-    return `<g><circle cx="${s.x}" cy="${s.y}" r="3.9" fill="#fff"/><text x="${s.x}" y="${s.y + 1.1}" font-size="3.1" text-anchor="middle" fill="#11151c" font-weight="700">${esc(p.ovr ?? '–')}</text><text x="${s.x}" y="${s.y + 7.6}" font-size="2.9" text-anchor="middle" fill="#fff" font-weight="600">${esc(surname)}</text></g>`;
+    // Orange ring: an indispensable attribute under its floor, or a role he does not play naturally.
+    const warn = fit.weak?.length || !fit.natural;
+    const tip = `${slot.label}: ${p.name}, fit ${fit.score ?? '–'} (OVR ${p.ovr ?? '–'})${fit.natural ? '' : ', adattato'}${fit.weak?.length ? `, sotto soglia: ${fit.weak.map((w) => `${w.attr} ${w.value}/${w.min}`).join(', ')}` : ''}`;
+    return `<g><title>${esc(tip)}</title><circle cx="${x}" cy="${y}" r="3.9" fill="#fff"${warn ? ' stroke="#f59e0b" stroke-width=".9"' : ''}/><text x="${x}" y="${y + 1.1}" font-size="3.1" text-anchor="middle" fill="#11151c" font-weight="700">${esc(fit.score ?? p.ovr ?? '–')}</text><text x="${x}" y="${y + 7.6}" font-size="2.9" text-anchor="middle" fill="#fff" font-weight="600">${esc(surname)}</text></g>`;
   }).join('');
   return `<svg viewBox="0 0 68 105" role="img" aria-label="Formazione 5-3-2 con i giocatori in rosa"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
 }

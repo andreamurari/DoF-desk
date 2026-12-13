@@ -185,8 +185,8 @@ describe('market: role fit, candidates, offer plans', () => {
   test('the prompt lists squad by role and open candidates with fit and cost', () => {
     const career = { club: 'Invented Town', division: 'league-one', season: { number: 1, year: 2026 }, window: { label: 'Mercato estivo', budgetRemaining: 1000000 } };
     const prompt = buildPrompt({ R, career, players: [{ ...striker, name: 'Our Nine', status: 'active', height: 186, wage: 2000 }], candidates: [{ ...striker, status: 'watch', askingFee: 400000, askingWage: 3000, nationality: 'ENG', search: { id: 's1', label: 'Torre', rank: 1, why: 'Tes 76' } }, { name: 'Dropped Guy', age: 20, position: 'DC', status: 'dropped' }], events: [], reports: [], history: [], message: { text: 'ciao', author: 'A' } });
-    assert.match(prompt, /ROSA PER RUOLO/);
-    assert.match(prompt, /ATT-D, ATT destro · torre \(186-192 cm\): Nine \d+/);
+    assert.match(prompt, /FORMAZIONE MIGLIORE PER FIT/);
+    assert.match(prompt, /- ATT-D, ATT destro · torre: Our Nine, fit \d+/);
     assert.match(prompt, /Ricerca "Torre" \(in ordine di preferenza\):\n- 1° Tom Invented · ATT · 24 anni/);
     assert.match(prompt, /perché: Tes 76/);
     assert.match(prompt, /costo sul budget €556\.000/);
@@ -266,5 +266,40 @@ describe("the DoF's notebook", () => {
     assert.match(prompt, /#4 \[piano, da riprendere: mercato invernale\] Vendere Rossi se arriva 1,5x \(scritta in stagione 3, mercato estivo\)/);
     assert.doesNotMatch(prompt, /Vecchia nota/);
     assert.match(prompt, /TACCUINO\n- Il taccuino è la tua memoria/);
+  });
+});
+
+describe('fit floors, foot and the best eleven', () => {
+  const { fitFor, SLOT_BY_ID, bestEleven, ROLE_SLOTS } = dof;
+  test('a hole in an indispensable attribute costs, and is named', () => {
+    const base = { position: 'DC', height: 190, attributes: { Forza: 81, Elevazione: 75, 'Precisione di testa': 74, 'Contrasto in piedi': 72, 'Lettura difensiva': 70, Freddezza: 65, 'Passaggio corto': 68, 'Passaggio lungo': 62 } };
+    const good = fitFor(base, SLOT_BY_ID['DC-C']);
+    const holed = fitFor({ ...base, attributes: { ...base.attributes, 'Passaggio corto': 54 } }, SLOT_BY_ID['DC-C']);
+    assert.deepEqual(good.weak, []);
+    assert.deepEqual(holed.weak, [{ attr: 'Passaggio corto', value: 54, min: 65 }]);
+    // 14 points less on a weight of 2 out of 14 = -2 on the average, plus 11 x 0.5 = -5.5 for the floor
+    assert.ok(good.score - holed.score >= 7, `${good.score} vs ${holed.score}`);
+  });
+  test('the other foot costs 2 on the flanks only', () => {
+    const p = { position: 'DC', height: 185, foot: 'Destro', attributes: { 'Velocità scatto': 70, 'Lettura difensiva': 70, 'Contrasto in piedi': 70, 'Passaggio corto': 70 } };
+    assert.equal(fitFor(p, SLOT_BY_ID['DC-S']).score, fitFor({ ...p, foot: 'Sinistro' }, SLOT_BY_ID['DC-S']).score - 2);
+    assert.equal(fitFor(p, SLOT_BY_ID['DC-S']).wrongFoot, true);
+    assert.equal(fitFor(p, SLOT_BY_ID['DC-D']).wrongFoot, false);
+  });
+  test('every player in one role only, maximising the total fit', () => {
+    const dc = (name, extra) => ({ id: name, name, position: 'DC', height: 186, status: 'active', attributes: { 'Velocità scatto': 70, 'Lettura difensiva': 70, 'Contrasto in piedi': 70, 'Passaggio corto': 70, Forza: 70, 'Precisione di testa': 70, 'Passaggio lungo': 65, Freddezza: 65, Elevazione: 70 }, ...extra });
+    const squad = [
+      dc('Tall', { height: 192, attributes: { Forza: 85, Elevazione: 80, 'Precisione di testa': 80, 'Contrasto in piedi': 75, 'Lettura difensiva': 72, Freddezza: 72, 'Passaggio corto': 72, 'Passaggio lungo': 70, 'Velocità scatto': 55 } }),
+      dc('Lefty', { foot: 'Sinistro' }), dc('Righty', { foot: 'Destro' }),
+    ];
+    const xi = bestEleven(squad);
+    assert.equal(xi.length, ROLE_SLOTS.length);
+    const at = (id) => xi.find((r) => r.slot.id === id).p?.name;
+    assert.equal(at('DC-C'), 'Tall');
+    assert.equal(at('DC-S'), 'Lefty');
+    assert.equal(at('DC-D'), 'Righty');
+    const names = xi.filter((r) => r.p).map((r) => r.p.name);
+    assert.equal(new Set(names).size, names.length);
+    assert.equal(xi.filter((r) => !r.p).length, ROLE_SLOTS.length - 3);
   });
 });

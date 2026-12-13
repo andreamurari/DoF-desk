@@ -120,10 +120,17 @@ At the end of this phase the app is already a useful manager tool, even without 
 
 ## Phase 3 — DoF: analysis & budget
 
-- **New, short prompt**: only role, selection priorities (tactical fit > physique and height > OVR > age and potential > cost), tone and answer format. Numeric rules are no longer in the text — code enforces them.
-- **Tools**: `get_club_state`, `validate_operation`, `simulate_signing`.
-- **JSON answers** with a fixed schema, shown as cards: gaps found, suggested sales, budget split by position, profiles to scout.
-- **Model tiers**: quick for summaries and formatting, default for decisions.
+The DoF is a chat inside the app (`app/dof.js`, wired in `app/app.js`), called through `claude.use('sample')` with the account of whoever is writing. The conversation is shared by the group (`careers/{id}/chat`).
+
+Done:
+- **Prompt built for every turn**: role and way of working, the club's rules *generated from the rulebook* (so text and code never disagree), the tactical identity (from the original prompt; a career can override it with `identity`), how to write rationales; then the club now (budget, wage bill and cap, quotas, warnings, the squad with attributes and each player's last rationale, recent decisions) and the last 20 messages.
+- **Decisions through a tool, confirmed by a person**: when a decision is taken the model calls `proponi_decisione`. The code reads it, finds the player, runs the same checks as the forms (rules, single budget, missing justifications): if something fails the model gets the reasons back and corrects; otherwise a **proposal card** is saved (`careers/{id}/proposals`) and anyone in the group can *Registra*, *Modifica* (the form opens filled in) or *Scarta*. Nothing is recorded without a click.
+- Quick prompts: squad analysis (gaps, sales, profiles, budget split by position), contracts, situation.
+
+Next:
+- **Paste a conversation**: paste a chat held elsewhere and the model extracts the decisions taken, one card each.
+- **The DoF's notebook** (memory layer 3): plans and promises the DoF wants to remember.
+- Structured analysis cards (gaps, budget split by position) if the chat answers prove too loose.
 
 ## Phase 4 — Negotiations
 

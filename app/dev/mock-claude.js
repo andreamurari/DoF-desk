@@ -46,5 +46,22 @@
     id: async () => 'u_dev', isOwner: async () => true, canEdit: async () => true, can: async () => true,
     me: async () => ({ id: 'u_dev', name: 'Sviluppo' }), profiles: async (ids) => Object.fromEntries(ids.map((i) => [i, { name: i === 'u_dev' ? 'Sviluppo' : 'Amico' }])),
   };
-  window.claude = { use: async (name) => ({ db, user })[name] ?? null };
+  // Stand-in for Claude: streams a canned answer. A message "PROPOSTA {json}" calls the page's first tool with that
+  // JSON, as the model would; a message "ERRORE" fails like a refused call. Prompts are kept in window.__prompts.
+  window.__prompts = [];
+  const sample = async (input, opts = {}) => {
+    window.__prompts.push(input);
+    const msg = String(input).split('NUOVO MESSAGGIO\n').pop();
+    if (msg.includes('ERRORE')) throw { code: 'rate_limited', message: 'mock' };
+    let text = `Risposta di prova: prompt di ${String(input).length} caratteri.`;
+    const m = msg.match(/PROPOSTA (\{[\s\S]*\})/);
+    if (m && opts.tools?.[0]) text += '\nEsito: ' + JSON.stringify(await opts.tools[0].execute(JSON.parse(m[1])));
+    for (let i = 1; i <= 3; i++) {
+      if (opts.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      await new Promise((r) => setTimeout(r, 120));
+      opts.onText?.({ text: text.slice(0, Math.ceil((text.length * i) / 3)) });
+    }
+    return { text, truncated: false };
+  };
+  window.claude = { use: async (name) => ({ db, user, sample })[name] ?? null };
 })();

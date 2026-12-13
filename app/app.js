@@ -2,6 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
+import { ATTR_ABBR, PROPOSAL_TOOL, SIGNING_KINDS, buildPrompt, readProposal } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -19,11 +20,7 @@ const EN_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'ES', RWB: 'ED', 
 const ATTRS = ['Accelerazione', 'Velocità scatto', 'Finalizzazione', 'Posizionamento in attacco', 'Potenza tiro', 'Tiri dalla distanza', 'Rigori', 'Tiri al volo', 'Visione', 'Cross', 'Precisione punizioni', 'Passaggio lungo', 'Passaggio corto', 'Effetto', 'Agilità', 'Equilibrio', 'Reattività', 'Freddezza', 'Controllo palla', 'Dribbling', 'Intercettazioni', 'Precisione di testa', 'Lettura difensiva', 'Contrasto in piedi', 'Scivolata', 'Elevazione', 'Resistenza', 'Forza', 'Aggressività', 'Tuffo', 'Presa', 'Rinvio', 'Riflessi', 'Piazzamento'];
 // Other names for the same attribute: the game's abbreviations, the names used by the first version of the app, English.
 const ATTR_ALIASES = {
-  vsc: 'Velocità scatto', acc: 'Accelerazione', fin: 'Finalizzazione', posa: 'Posizionamento in attacco', pott: 'Potenza tiro', tird: 'Tiri dalla distanza',
-  rig: 'Rigori', vol: 'Tiri al volo', vis: 'Visione', cro: 'Cross', pun: 'Precisione punizioni', pasl: 'Passaggio lungo', pasc: 'Passaggio corto',
-  eff: 'Effetto', agi: 'Agilità', equ: 'Equilibrio', rea: 'Reattività', fre: 'Freddezza', conp: 'Controllo palla', dri: 'Dribbling', int: 'Intercettazioni',
-  tes: 'Precisione di testa', let: 'Lettura difensiva', cond: 'Contrasto in piedi', sciv: 'Scivolata', ele: 'Elevazione', res: 'Resistenza', for: 'Forza',
-  agg: 'Aggressività', tuf: 'Tuffo', pri: 'Presa', rin: 'Rinvio', rif: 'Riflessi', pia: 'Piazzamento', 'por: piazzamento': 'Piazzamento',
+  ...Object.fromEntries(Object.entries(ATTR_ABBR).map(([name, abbr]) => [abbr.toLowerCase(), name])), 'por: piazzamento': 'Piazzamento',
   velocita: 'Velocità scatto', salto: 'Elevazione', 'colpo di testa': 'Precisione di testa', 'tiro da lontano': 'Tiri dalla distanza',
   'potenza di tiro': 'Potenza tiro', 'posizione offensiva': 'Posizionamento in attacco', marcatura: 'Lettura difensiva', 'contrasto in scivolata': 'Scivolata',
   acceleration: 'Accelerazione', 'sprint speed': 'Velocità scatto', stamina: 'Resistenza', strength: 'Forza', jumping: 'Elevazione', agility: 'Agilità',
@@ -73,7 +70,12 @@ const SLOTS = [
   { from: ['POR'], x: 34, y: 97 },
 ];
 
-const S = { db: null, user: null, uid: null, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null, players: [], events: [], unsub: [], barKey: '' };
+const S = {
+  db: null, user: null, uid: null, myName: '', names: {}, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null,
+  players: [], events: [], chat: [], proposals: [], unsub: [], barKey: '',
+  sample: undefined, // claude.use('sample'): undefined while loading, null when this view can't ask Claude
+  dof: { busy: false, streaming: '', pendingText: '', abort: null, denied: false },
+};
 let R = null;
 let onSubmit = null;
 let onInput = null;
@@ -106,8 +108,10 @@ async function boot() {
   if (user) {
     S.uid = await user.id();
     S.canWrite = (await user.can?.('data.write')) ?? null;
+    user.profiles?.([S.uid]).then((ps) => { S.myName = ps?.[S.uid]?.name || ''; }).catch(() => {});
   }
   subscribeCareers();
+  claude.use('sample').then((s) => { S.sample = s; renderDof(); }, () => { S.sample = null; renderDof(); });
 }
 
 function subscribeCareers() {
@@ -147,6 +151,8 @@ function selectCareer(id) {
   S.careerId = id;
   S.players = [];
   S.events = [];
+  S.chat = [];
+  S.proposals = [];
   S.career = S.careers.find((c) => c.id === id) ?? null;
   try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
   if (!id) return;
@@ -157,6 +163,14 @@ function selectCareer(id) {
   ));
   S.unsub.push(S.db.collection(`${base}/events`).orderBy('at', 'desc').limit(40).onSnapshot(
     (snap) => { S.events = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/chat`).orderBy('at', 'desc').limit(40).onSnapshot(
+    (snap) => { S.chat = snap.docs.map((d) => ({ ...d.data(), id: d.id })).reverse(); renderDof(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/proposals`).orderBy('at', 'desc').limit(30).onSnapshot(
+    (snap) => { S.proposals = snap.docs.map((d) => ({ ...d.data(), id: d.id })); renderDof(); },
     (e) => status(errText(e))
   ));
 }
@@ -233,12 +247,19 @@ function render() {
   if (!R) return;
   renderHeader();
   const v = $('#view');
-  if (!S.db) { v.innerHTML = ''; return; }
-  if (!S.career) {
-    v.innerHTML = S.careersLoaded ? emptyHTML() : '';
+  if (!S.db || !S.career) {
+    delete v.dataset.career;
+    v.innerHTML = S.db && S.careersLoaded ? emptyHTML() : '';
     return;
   }
-  v.innerHTML = deskHTML() + squadHTML() + historyHTML();
+  // The DoF's panel is built once per career and updated in place, so typing and scrolling survive live updates.
+  if (v.dataset.career !== S.careerId || !$('#v-dof')) {
+    v.dataset.career = S.careerId;
+    v.innerHTML = '<div id="v-desk"></div><section id="v-dof" class="sq dof" aria-labelledby="dof-title"></section><div id="v-rest"></div>';
+  }
+  $('#v-desk').innerHTML = deskHTML();
+  $('#v-rest').innerHTML = squadHTML() + historyHTML();
+  renderDof();
   fillNames();
 }
 
@@ -406,6 +427,8 @@ const dlg = $('#dlg');
 
 function openDialog(html, submit, input) {
   dlg.innerHTML = `<form id="f" novalidate>${html}</form>`;
+  delete dlg.dataset.player;
+  delete dlg.dataset.proposal;
   onSubmit = submit;
   onInput = input ?? null;
   warnRules = [];
@@ -420,6 +443,7 @@ const head = (title, sub) => `<div class="head"><div><h2 id="dlg-title" style="m
 const field = (id, label, value = '', attrs = '') => `<label for="${id}">${label}<input id="${id}" value="${esc(value ?? '')}" ${attrs}></label>`;
 const select = (id, label, options, value) => `<label for="${id}">${label}<select id="${id}">${options.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(value) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 const val = (id) => $(`#${id}`)?.value.trim() ?? '';
+const check = (id, label, on = false) => `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="${id}" style="width:22px;min-height:22px"${on ? ' checked' : ''}> ${label}</label>`;
 
 // ---------- career form ----------
 
@@ -585,20 +609,55 @@ function squadForm(p) {
   });
 }
 
+// ---------- verdicts: the same checks for forms, the DoF's proposals and their confirmation ----------
+
+// Errors block; every warning needs a "despite" with its rule; at least one reason is required.
+function verdict(violations, rat) {
+  const errors = violations.filter((v) => v.severity === 'error');
+  return {
+    ok: !errors.length && rat.reasons.length > 0 && !R.missingJustifications({ violations }, rat).length,
+    errors,
+    warnings: violations.filter((v) => v.severity === 'warning'),
+    missing: R.missingJustifications({ violations }, rat),
+    noReasons: !rat.reasons.length,
+  };
+}
+
+function verdictText(v, question) {
+  if (v.errors.length) return `Ci sono vincoli violati: ${v.errors.map((e) => e.message).join(' ')}`;
+  if (v.noReasons) return `Scrivi almeno una ragione: ${question}`;
+  if (v.missing.length) return `Manca il "nonostante" per: ${v.missing.map((m) => m.message.replace(/^Indicazione: /, '')).join(' ')}`;
+  return '';
+}
+
+const setVal = (id, v) => { const e = $(`#${id}`); if (e && v != null) e.value = v; };
+
+// Fills the rationale block of an open form (a proposal being edited). Warnings must be computed first,
+// so that the "despite" lines can select the guideline they answer.
+function fillRationale(rat) {
+  if (!rat) return;
+  $('#reasons').innerHTML = rat.reasons?.length ? rat.reasons.map(reasonLine).join('') : reasonLine();
+  onInput?.($('#f'));
+  $('#against').innerHTML = (rat.against ?? []).map(againstLine).join('');
+  setVal('short', rat.short ?? '');
+  $('#short-n').textContent = `${val('short').length}/150`;
+  onInput?.($('#f'));
+}
+
 // ---------- signing ----------
 
-function signingForm() {
+function signingForm(prefill = null, proposalId = null) {
   const c = S.career;
-  openDialog(`${head('Nuovo acquisto', `${WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra'} · budget residuo ${money(c.window?.budgetRemaining)}`)}
+  openDialog(`${head(prefill ? `Proposta del DS: ${prefill.playerName}` : 'Nuovo acquisto', `${WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra'} · budget residuo ${money(c.window?.budgetRemaining)}`)}
     <fieldset><legend>Operazione</legend>
       <div class="grid">
-        ${select('o-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata'], ['promotion', "Promozione dall'Academy"]], 'transfer')}
-        ${field('o-fee', 'Costo del cartellino (€)', '', 'type="number" min="0" inputmode="numeric"')}
-        ${field('o-years', 'Anni di contratto', '', 'type="number" min="1" max="5" inputmode="numeric"')}
+        ${select('o-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata'], ['promotion', "Promozione dall'Academy"]], prefill?.op.kind ?? 'transfer')}
+        ${field('o-fee', 'Costo del cartellino (€)', prefill?.op.fee ?? '', 'type="number" min="0" inputmode="numeric"')}
+        ${field('o-years', 'Anni di contratto', prefill?.op.years ?? '', 'type="number" min="1" max="5" inputmode="numeric"')}
       </div>
-      <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="o-marquee" style="width:22px;min-height:22px"> Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS</label>
+      ${check('o-marquee', "Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS", !!prefill?.op.marquee)}
     </fieldset>
-    ${playerFields({}, 'signing')}
+    ${playerFields(prefill?.player ?? {}, 'signing')}
     <fieldset><legend>Controlli</legend><p class="note" id="cost" style="margin:0"></p><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
     <div class="foot"><span class="note">Gli acquisti con un vincolo violato non si registrano.</span><button type="submit" class="main"${dis()}>Registra l'acquisto</button></div>`,
@@ -608,51 +667,62 @@ function signingForm() {
     $('#cost').textContent = `${costLine(R.operationCost({ fee: op.fee, wage }))}: cartellino ${money(op.fee)} + un anno di ingaggio ${money(wage * WEEKS())} (${money(wage)} × ${WEEKS()}).`;
     showChecks(...signingCheck());
   });
+  if (proposalId) dlg.dataset.proposal = proposalId;
+  if (prefill) fillRationale(prefill.rationale);
 }
 
 function readOp() {
   return { kind: val('o-kind'), fee: num(val('o-fee')) ?? 0, years: num(val('o-years')), marquee: $('#o-marquee').checked };
 }
 
-function signingCheck() {
-  const p = readPlayer();
-  const op = readOp();
-  if (op.kind === 'loanIn' && !$('#p-loan').checked) { $('#p-loan').checked = true; p.loan = { parentClub: val('p-lclub'), parentDivision: val('p-ldiv') || undefined }; }
-  const st = clubState();
-  const res = R.validateSigning(st, { player: { ...p, age: p.age ?? 0 }, fee: op.fee, wage: p.wage ?? 0, years: p.loan ? null : op.years, marquee: op.marquee });
+// A loan signing always carries a loan, even if the parent club is not known yet.
+const withLoan = (p, op) => (op.kind === 'loanIn' && !p.loan ? { ...p, loan: { parentClub: '' } } : p);
+
+function signingChecks(p, op) {
+  p = withLoan(p, op);
+  const res = R.validateSigning(clubState(), { player: { ...p, age: p.age ?? 0 }, fee: op.fee, wage: p.wage ?? 0, years: p.loan ? null : op.years, marquee: op.marquee });
   const extra = [];
   if (op.kind === 'promotion' && p.age != null) extra.push(...R.validatePromotion({ age: p.age }).violations);
   if (!p.loan && op.years == null) extra.push({ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di contratto.' });
   return [res, extra];
 }
 
+function signingCheck() {
+  if (val('o-kind') === 'loanIn' && !$('#p-loan').checked) $('#p-loan').checked = true;
+  return signingChecks(readPlayer(), readOp());
+}
+
 async function saveSigning() {
-  const c = S.career;
   const p = readPlayer();
   const op = readOp();
   if (!p.name || p.age == null) { toast('Servono almeno nome ed età.'); return; }
-  const [res, extra] = signingCheck();
-  const all = { ok: res.ok && !extra.some((v) => v.severity === 'error'), violations: [...res.violations, ...extra] };
-  if (!all.ok) { toast('Ci sono vincoli violati: correggi l\'operazione prima di registrarla.'); return; }
+  if (!val('short')) composeShort(p.name);
   const rat = readRationale();
-  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questo giocatore?'); return; }
-  const missing = R.missingJustifications(all, rat);
-  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message.replace(/^Indicazione: /, '')).join(' ')}`); return; }
-  if (!rat.short) composeShort(p.name);
-  rat.short = val('short');
+  const [res, extra] = signingChecks(p, op);
+  const v = verdict([...res.violations, ...extra], rat);
+  if (!v.ok) { toast(verdictText(v, 'perché questo giocatore?')); return; }
+  const proposalId = dlg.dataset.proposal;
+  if (await commitSigning(p, op, rat)) {
+    await closeProposal(proposalId, 'registered');
+    closeDialog();
+  }
+}
+
+async function commitSigning(p, op, rat) {
+  const c = S.career;
+  p = withLoan(p, op);
   const top = R.highestWage(active());
   const usedMarquee = op.marquee && top > 0 && (p.wage ?? 0) > top * R.rulebook.general.wageCap.multipleOfHighestWage;
   const foreign = op.kind !== 'promotion' && R.isForeign(p);
   const cost = R.operationCost({ fee: op.fee, wage: p.wage ?? 0 });
   const now = Date.now();
-  const rationale = { kind: op.kind, at: now, by: S.uid, ...rat };
   const doc = {
     ...p, status: 'active', addedAs: 'signing',
     contractUntil: p.loan ? null : (c.season?.year ?? new Date().getFullYear()) + op.years,
     acquired: { kind: op.kind, fee: op.fee, years: p.loan ? null : op.years, marquee: usedMarquee, window: c.window?.label, season: c.season?.number, at: now },
-    rationales: [rationale], createdAt: now, by: S.uid,
+    rationales: [{ kind: op.kind, at: now, by: S.uid, ...rat }], createdAt: now, by: S.uid,
   };
-  const ok = await run(async () => {
+  return run(async () => {
     const ref = await S.db.collection(`careers/${S.careerId}/players`).add(clean(doc));
     await S.db.doc(`careers/${S.careerId}`).update({
       window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost, foreignersSigned: (c.window?.foreignersSigned ?? 0) + (foreign ? 1 : 0) },
@@ -660,34 +730,34 @@ async function saveSigning() {
     });
     await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee, cost });
   }, `${p.name}: acquisto registrato.`);
-  if (ok) closeDialog();
 }
 
 // ---------- decisions on a player: renewal, sale, release, loan out, return ----------
 
-function decisionForm(p) {
-  const c = S.career;
+function decisionForm(p, prefill = null, proposalId = null) {
   if (p.status === 'loanedOut') {
     openDialog(`${head(`${p.name}: rientro dal prestito`)}<p>Il giocatore torna in rosa.</p><div class="foot"><span></span><button type="submit" class="main"${dis()}>Conferma il rientro</button></div>`, async () => {
-      const ok = await run(async () => {
-        await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update({ status: 'active', exit: null });
-        await addEvent({ type: 'decision', kind: 'return', playerId: p.id, playerName: p.name, short: 'Rientro dal prestito' });
-      }, `${p.name} è rientrato.`);
-      if (ok) closeDialog();
+      const proposal = dlg.dataset.proposal;
+      if (await commitDecision(p, { kind: 'return' }, prefill?.rationale ?? { reasons: [], against: [], short: 'Rientro dal prestito' })) {
+        await closeProposal(proposal, 'registered');
+        closeDialog();
+      }
     });
+    if (proposalId) dlg.dataset.proposal = proposalId;
     return;
   }
-  openDialog(`${head(`Decisione su ${p.name}`, `${p.position} · ${p.age} anni · OVR ${p.ovr ?? '–'} · ${money(p.wage)} a settimana · contratto fino al ${p.contractUntil ?? '–'}`)}
+  const d = prefill?.d ?? {};
+  openDialog(`${head(`${prefill ? 'Proposta del DS' : 'Decisione'} su ${p.name}`, `${p.position} · ${p.age} anni · OVR ${p.ovr ?? '–'} · ${money(p.wage)} a settimana · contratto fino al ${p.contractUntil ?? '–'}`)}
     ${historyBlock(p) || '<p class="note">Nessuna motivazione registrata: era già in rosa.</p>'}
     <fieldset><legend>Decisione</legend>
       <div class="grid">
-        ${select('d-kind', 'Tipo', [['renewal', 'Rinnovo'], ['sale', 'Cessione'], ['release', 'Svincolo'], ['loanOut', 'Prestito in uscita']], 'renewal')}
-        <div data-for="renewal">${field('d-years', 'Anni di rinnovo', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
-        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (€)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="sale">${field('d-fee', 'Incasso (€)', '', 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="release">${field('d-relcost', 'Costo dello svincolo (€)', '', 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
-        <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', '')}</div>
+        ${select('d-kind', 'Tipo', [['renewal', 'Rinnovo'], ['sale', 'Cessione'], ['release', 'Svincolo'], ['loanOut', 'Prestito in uscita']], d.kind ?? 'renewal')}
+        <div data-for="renewal">${field('d-years', 'Anni di rinnovo', d.years ?? '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
+        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (€)', d.wage ?? p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-fee', 'Incasso (€)', d.fee || '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="release">${field('d-relcost', 'Costo dello svincolo (€)', d.releaseCost || '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', d.sellOn ?? '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
+        <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', d.club ?? '')}</div>
       </div>
     </fieldset>
     <fieldset><legend>Controlli</legend><p class="note" id="cost" style="margin:0"></p><ul class="checks" id="checks"></ul></fieldset>
@@ -696,13 +766,15 @@ function decisionForm(p) {
     <div class="foot"><span></span><button type="submit" class="main"${dis()}>Registra la decisione</button></div>`,
   () => saveDecision(p), () => {
     toggleKind();
-    const d = decisionMoney(p);
-    const cost = R.operationCost(d);
-    const why = { renewal: `differenza di ingaggio ${money(d.wage - d.oldWage)} a settimana × ${WEEKS()}`, sale: `incasso ${money(-d.fee)} + un anno di ingaggio liberato ${money(d.oldWage * WEEKS())}`, release: `un anno di ingaggio liberato ${money(d.oldWage * WEEKS())}${d.fee ? ` − costo dello svincolo ${money(d.fee)}` : ''}`, loanOut: "il prestito non cambia il budget" }[val('d-kind')];
-    $('#cost').textContent = `${costLine(cost)}: ${why}.`;
-    showChecks(decisionCheck(p));
+    const dd = readDecision(p);
+    const m = decisionMoney(p, dd);
+    const why = { renewal: `differenza di ingaggio ${money(m.wage - m.oldWage)} a settimana × ${WEEKS()}`, sale: `incasso ${money(-m.fee)} + un anno di ingaggio liberato ${money(m.oldWage * WEEKS())}`, release: `un anno di ingaggio liberato ${money(m.oldWage * WEEKS())}${m.fee ? ` − costo dello svincolo ${money(m.fee)}` : ''}`, loanOut: 'il prestito non cambia il budget' }[dd.kind];
+    $('#cost').textContent = `${costLine(R.operationCost(m))}: ${why}.`;
+    showChecks(decisionChecks(p, dd));
   });
   dlg.dataset.player = p.name;
+  if (proposalId) dlg.dataset.proposal = proposalId;
+  if (prefill) fillRationale(prefill.rationale);
 }
 
 function toggleKind() {
@@ -710,63 +782,303 @@ function toggleKind() {
   for (const el of $$('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k);
 }
 
+function readDecision(p) {
+  return {
+    kind: val('d-kind'), years: num(val('d-years')), wage: num(val('d-wage')) ?? p.wage ?? 0, fee: num(val('d-fee')) ?? 0,
+    sellOn: num(val('d-sellon')), club: val('d-club') || undefined, releaseCost: num(val('d-relcost')) ?? 0,
+  };
+}
+
 // What a decision moves in the single budget, as { fee, wage, oldWage } for R.operationCost.
-function decisionMoney(p) {
+function decisionMoney(p, d) {
   const old = p.wage ?? 0;
-  switch (val('d-kind')) {
-    case 'renewal': return { fee: 0, wage: num(val('d-wage')) ?? old, oldWage: old };
-    case 'sale': return { fee: -(num(val('d-fee')) ?? 0), wage: 0, oldWage: old };
-    case 'release': return { fee: num(val('d-relcost')) ?? 0, wage: 0, oldWage: old };
+  switch (d.kind) {
+    case 'renewal': return { fee: 0, wage: d.wage ?? old, oldWage: old };
+    case 'sale': return { fee: -(d.fee ?? 0), wage: 0, oldWage: old };
+    case 'release': return { fee: d.releaseCost ?? 0, wage: 0, oldWage: old };
     default: return { fee: 0, wage: 0, oldWage: 0 };
   }
 }
 
-function decisionCheck(p) {
-  const k = val('d-kind');
-  if (k === 'renewal') {
-    const years = num(val('d-years'));
+function decisionChecks(p, d) {
+  if (d.kind === 'renewal') {
     const others = active().filter((x) => x.id !== p.id);
     const v = [
-      ...(years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di rinnovo.' }] : R.validateContract({ age: p.age, years }).violations),
-      ...R.validateWage({ wage: num(val('d-wage')) ?? p.wage ?? 0 }, clubState(others)).violations,
-      ...R.validateBudget(decisionMoney(p), clubState()).violations,
+      ...(d.years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di rinnovo.' }] : R.validateContract({ age: p.age, years: d.years }).violations),
+      ...R.validateWage({ wage: d.wage ?? p.wage ?? 0 }, clubState(others)).violations,
+      ...R.validateBudget(decisionMoney(p, d), clubState()).violations,
     ];
     return { ok: !v.some((x) => x.severity === 'error'), violations: v };
   }
-  if (k === 'sale') return R.validateYouthSale({ age: p.age, sellOnPercent: num(val('d-sellon')) });
-  if (k === 'release') return R.validateBudget(decisionMoney(p), clubState());
+  if (d.kind === 'sale') return R.validateYouthSale({ age: p.age, sellOnPercent: d.sellOn });
+  if (d.kind === 'release') return R.validateBudget(decisionMoney(p, d), clubState());
   return { ok: true, violations: [] };
 }
 
 async function saveDecision(p) {
-  const c = S.career;
-  const k = val('d-kind');
-  const res = decisionCheck(p);
-  if (!res.ok) { toast('Ci sono vincoli violati: correggi la decisione prima di registrarla.'); return; }
+  const d = readDecision(p);
+  if (!val('short')) composeShort(p.name);
   const rat = readRationale();
-  if (!rat.reasons.length) { toast('Scrivi almeno una ragione: perché questa decisione?'); return; }
-  const missing = R.missingJustifications(res, rat);
-  if (missing.length) { toast(`Manca il "nonostante" per: ${missing.map((m) => m.message).join(' ')}`); return; }
-  if (!rat.short) composeShort(p.name);
-  rat.short = val('short');
-  const now = Date.now();
-  const rationales = [...(p.rationales ?? []), { kind: k, at: now, by: S.uid, ...rat }];
-  const ref = S.db.doc(`careers/${S.careerId}/players/${p.id}`);
-  let patch;
-  let fee = 0;
-  const cost = R.operationCost(decisionMoney(p));
-  if (k === 'renewal') {
-    patch = { wage: num(val('d-wage')) ?? p.wage, contractUntil: (c.season?.year ?? new Date().getFullYear()) + num(val('d-years')), rationales };
-  } else {
-    fee = k === 'sale' ? num(val('d-fee')) ?? 0 : 0;
-    patch = { status: k === 'loanOut' ? 'loanedOut' : 'out', exit: { kind: k, fee, releaseCost: k === 'release' ? num(val('d-relcost')) : undefined, sellOn: num(val('d-sellon')), club: val('d-club') || undefined, window: c.window?.label, season: c.season?.number, at: now }, rationales };
+  const v = verdict(decisionChecks(p, d).violations, rat);
+  if (!v.ok) { toast(verdictText(v, 'perché questa decisione?')); return; }
+  const proposalId = dlg.dataset.proposal;
+  if (await commitDecision(p, d, rat)) {
+    await closeProposal(proposalId, 'registered');
+    closeDialog();
   }
-  const ok = await run(async () => {
-    await ref.update(clean(patch));
+}
+
+async function commitDecision(p, d, rat) {
+  const c = S.career;
+  const k = d.kind;
+  const now = Date.now();
+  const rationales = rat.reasons?.length ? [...(p.rationales ?? []), { kind: k, at: now, by: S.uid, ...rat }] : (p.rationales ?? []);
+  const cost = R.operationCost(decisionMoney(p, d));
+  let patch;
+  if (k === 'renewal') {
+    patch = { wage: d.wage ?? p.wage, contractUntil: (c.season?.year ?? new Date().getFullYear()) + d.years, rationales };
+  } else if (k === 'return') {
+    patch = { status: 'active', exit: null, rationales };
+  } else {
+    patch = { status: k === 'loanOut' ? 'loanedOut' : 'out', exit: { kind: k, fee: k === 'sale' ? d.fee : 0, releaseCost: k === 'release' ? d.releaseCost : undefined, sellOn: d.sellOn, club: d.club, window: c.window?.label, season: c.season?.number, at: now }, rationales };
+  }
+  return run(async () => {
+    await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean(patch));
     if (cost) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost } });
-    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee, cost });
-  }, `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
-  if (ok) closeDialog();
+    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee: k === 'sale' ? d.fee : 0, cost });
+  }, k === 'return' ? `${p.name} è rientrato.` : `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
+}
+
+// ---------- the DoF: chat and proposals ----------
+
+const QUICK = {
+  analisi: "Fai l'analisi di inizio finestra: lacune per ruolo rispetto al nostro modulo, chi cederesti e perché, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
+  contratti: 'Guarda i contratti: chi rinnoveresti e a quali condizioni (anni e ingaggio), chi lasceresti andare in scadenza e chi cederesti adesso?',
+  situazione: 'Riassumi la situazione del club in poche righe: budget, punti forti, punti deboli, priorità della finestra.',
+};
+
+function dofSkeleton() {
+  return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 id="dof-title" style="margin:0">Il DS</h2>
+      <div class="row">
+        <button type="button" class="quiet" data-act="dof-quick" data-q="analisi">Analisi della rosa</button>
+        <button type="button" class="quiet" data-act="dof-quick" data-q="contratti">Contratti</button>
+        <button type="button" class="quiet" data-act="dof-quick" data-q="situazione">Situazione</button>
+      </div>
+    </div>
+    <p class="note" id="dof-note"></p>
+    <div class="props" id="dof-props"></div>
+    <div class="chat" id="dof-msgs" aria-live="polite"></div>
+    <form id="dof-form" class="dof-form">
+      <label for="dof-text">Scrivi al DS<textarea id="dof-text" rows="3" placeholder="Es. rinnoviamo Griffiths per 3 anni a 3.500 · ho trovato un DC: 24 anni, 68 OVR, 186 cm, €600k, €2.000 a settimana"></textarea></label>
+      <div class="row" style="justify-content:space-between">
+        <span class="note">Le decisioni che prendete col DS arrivano come proposte da confermare.</span>
+        <div class="row"><button type="button" id="dof-stop" data-act="dof-stop" hidden>Interrompi</button><button type="submit" class="main" id="dof-send">Invia</button></div>
+      </div>
+    </form>`;
+}
+
+const nameOf = (uid) => (uid === S.uid ? 'tu' : S.names[uid] || 'un membro');
+
+async function loadNames(ids) {
+  const missing = [...new Set(ids)].filter((id) => id && id !== S.uid && !(id in S.names));
+  if (!missing.length || !S.user?.profiles) return;
+  missing.forEach((id) => { S.names[id] = ''; });
+  try {
+    const ps = (await S.user.profiles(missing)) ?? {};
+    for (const id of missing) S.names[id] = ps[id]?.name || '';
+    renderDof();
+  } catch { /* names are optional */ }
+}
+
+// The DoF writes plain text with short lists; only **bold** is turned into markup, after escaping.
+const dofText = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+
+function msgsHTML() {
+  const list = S.chat.map((m) => (m.role === 'assistant'
+    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}</div>`
+    : `<div class="msg user"><small>${esc(nameOf(m.by))}</small>${esc(m.text)}</div>`));
+  if (S.dof.pendingText) list.push(`<div class="msg user"><small>tu</small>${esc(S.dof.pendingText)}</div>`);
+  if (S.dof.busy) list.push(`<div class="msg ds"><small>DS</small>${S.dof.streaming ? dofText(S.dof.streaming) : '<span class="note">Sta pensando…</span>'}</div>`);
+  return list.join('') || '<p class="note" style="margin:0">Chiedi al DS un\'analisi della rosa, proponigli un giocatore o digli cosa fare: le decisioni prese diventano proposte da confermare qui sopra.</p>';
+}
+
+function proposalVerdict(pr) {
+  if (SIGNING_KINDS.includes(pr.kind)) {
+    const [res, extra] = signingChecks(pr.player, pr.op);
+    return verdict([...res.violations, ...extra], pr.rationale);
+  }
+  const p = player(pr.playerId);
+  if (!p) return { ok: false, errors: [{ message: `${pr.playerName} non è più in rosa.` }], warnings: [], missing: [], noReasons: false };
+  if (pr.d.kind === 'return' ? p.status !== 'loanedOut' : (p.status ?? 'active') !== 'active') {
+    return { ok: false, errors: [{ message: `${p.name} ha già cambiato situazione: la proposta non vale più.` }], warnings: [], missing: [], noReasons: false };
+  }
+  return verdict(decisionChecks(p, pr.d).violations, pr.rationale);
+}
+
+function proposalCost(pr) {
+  if (SIGNING_KINDS.includes(pr.kind)) return R.operationCost({ fee: pr.op.fee, wage: pr.player.wage ?? 0 });
+  const p = player(pr.playerId);
+  return p ? R.operationCost(decisionMoney(p, pr.d)) : 0;
+}
+
+function proposalSummary(pr) {
+  if (SIGNING_KINDS.includes(pr.kind)) {
+    const p = pr.player;
+    return [p.position, `${p.age} anni`, p.ovr ? `OVR ${p.ovr}${p.potential ? `/${p.potential}` : ''}` : '', p.fromClub || p.loan?.parentClub || '', pr.op.fee ? `cartellino ${money(pr.op.fee)}` : '', `${money(p.wage)} a settimana`, pr.op.years ? `${pr.op.years} ${pr.op.years === 1 ? 'anno' : 'anni'}` : ''].filter(Boolean).join(' · ');
+  }
+  const d = pr.d;
+  return {
+    renewal: `${d.years} ${d.years === 1 ? 'anno' : 'anni'} a ${money(d.wage)} a settimana`,
+    sale: [`incasso ${money(d.fee)}`, d.sellOn ? `${d.sellOn}% sulla rivendita` : '', d.club ? `al ${d.club}` : ''].filter(Boolean).join(' · '),
+    release: d.releaseCost ? `costo dello svincolo ${money(d.releaseCost)}` : 'senza costi di svincolo',
+    loanOut: d.club ? `in prestito al ${d.club}` : 'in prestito',
+    return: 'torna in rosa',
+  }[d.kind] ?? '';
+}
+
+function proposalCard(pr) {
+  const v = proposalVerdict(pr);
+  const r = pr.rationale ?? {};
+  const issues = [...v.errors.map((e) => ['error', `Vincolo: ${e.message}`]), ...v.missing.map((m) => ['warning', `Manca il "nonostante" per: ${m.message}`])];
+  return `<article class="card">
+    <div class="row" style="justify-content:space-between"><h3>${esc(KIND[pr.kind] ?? pr.kind)}: ${esc(pr.playerName)}</h3><span class="note">proposta del DS, chiesta da ${pr.by === S.uid ? 'te' : esc(nameOf(pr.by))}</span></div>
+    <p style="margin:0">${esc(proposalSummary(pr))}</p>
+    <p class="note" style="margin:0">${esc(costLine(proposalCost(pr)))}.</p>
+    <p style="margin:0"><b>${esc(r.short ?? '')}</b></p>
+    ${r.reasons?.length ? `<p class="note" style="margin:0">Perché: ${r.reasons.map((x) => esc(x.text)).join('; ')}</p>` : ''}
+    ${r.against?.length ? `<p class="note" style="margin:0">Nonostante: ${r.against.map((x) => esc(x.text)).join('; ')}</p>` : ''}
+    ${issues.length ? `<ul class="checks">${issues.map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('')}</ul>` : ''}
+    <div class="row">
+      <button type="button" class="main" data-act="prop-ok" data-id="${esc(pr.id)}"${v.ok && !readOnly() ? '' : ' disabled'}>Registra</button>
+      <button type="button" data-act="prop-edit" data-id="${esc(pr.id)}"${dis()}>Modifica</button>
+      <button type="button" class="quiet" data-act="prop-no" data-id="${esc(pr.id)}"${dis()}>Scarta</button>
+    </div>
+  </article>`;
+}
+
+function renderDof() {
+  const box = $('#v-dof');
+  if (!box) return;
+  if (!box.firstChild) box.innerHTML = dofSkeleton();
+  const note = S.sample === undefined ? 'Collegamento al DS…'
+    : S.sample === null ? 'Il DS non è disponibile in questa vista: apri la pagina su claude.ai con il tuo account.'
+    : S.dof.denied ? 'Il DS non è autorizzato: consenti a questa pagina di usare Claude quando te lo chiede, poi riprova.'
+    : readOnly() ? 'Puoi solo leggere: per parlare col DS serve un invito da Collaboratore.' : '';
+  $('#dof-note').textContent = note;
+  $('#dof-note').hidden = !note;
+  const pending = S.proposals.filter((p) => p.status === 'pending');
+  $('#dof-props').innerHTML = pending.length ? `<h3 style="margin:0">Proposte da confermare (${pending.length})</h3>${pending.map(proposalCard).join('')}` : '';
+  renderChat();
+  $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
+  $('#dof-stop').hidden = !S.dof.busy;
+  for (const b of $$('[data-act=dof-quick]')) b.disabled = S.dof.busy || !S.sample || readOnly();
+  loadNames([...S.chat.map((m) => m.by), ...pending.map((p) => p.by)]);
+}
+
+function renderChat() {
+  const list = $('#dof-msgs');
+  if (!list) return;
+  const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  list.innerHTML = msgsHTML();
+  if (atBottom || S.dof.busy) list.scrollTop = list.scrollHeight;
+}
+
+let chatFrame = 0;
+const scheduleChat = () => { if (!chatFrame) chatFrame = requestAnimationFrame(() => { chatFrame = 0; renderChat(); }); };
+
+// The tool the DoF calls when a decision is taken: rules first, then a card to confirm.
+async function proposeFromDof(input, created) {
+  const r = readProposal(input, S.players);
+  if (r.error) return { esito: 'respinta', problema: r.error };
+  const pr = r.proposal;
+  const v = proposalVerdict(pr);
+  if (!v.ok) {
+    return {
+      esito: 'respinta',
+      vincoli_violati: v.errors.map((e) => e.message),
+      motivazioni_mancanti: v.missing.map((m) => ({ regola: m.rule, avviso: m.message })),
+      ...(v.noReasons ? { problema: 'Serve almeno una ragione.' } : {}),
+    };
+  }
+  const cost = proposalCost(pr);
+  try {
+    const ref = await S.db.collection(`careers/${S.careerId}/proposals`).add(clean({ ...pr, status: 'pending', cost, by: S.uid, at: Date.now() }));
+    created.push(ref.id);
+  } catch (e) {
+    return { esito: 'non salvata', problema: errText(e) };
+  }
+  return { esito: 'proposta creata: in attesa che un utente la confermi', effetto_sul_budget: costLine(cost), indicazioni_superate: v.warnings.map((w) => w.message) };
+}
+
+async function sendToDof(text) {
+  text = String(text ?? '').trim();
+  if (!text || S.dof.busy || !S.sample || readOnly() || !S.career) return;
+  const careerId = S.careerId;
+  const history = S.chat.slice(-20).map((m) => ({ role: m.role, text: m.text, author: m.role === 'user' ? (m.by === S.uid ? S.myName : S.names[m.by]) || 'Allenatore' : 'DS' }));
+  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, history, message: { text, author: S.myName || 'Allenatore' } });
+  S.dof.busy = true;
+  S.dof.streaming = '';
+  S.dof.pendingText = text;
+  S.dof.abort = new AbortController();
+  $('#dof-text').value = '';
+  renderDof();
+  const created = [];
+  try {
+    await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text, by: S.uid, at: Date.now() });
+    S.dof.pendingText = '';
+    const out = await S.sample(prompt, {
+      tools: [{ ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created) }],
+      onText: ({ text: t }) => { S.dof.streaming = t; scheduleChat(); },
+      signal: S.dof.abort.signal,
+      modelTier: 'default',
+      cache: false,
+    });
+    const answer = (out?.text ?? '').trim() || (created.length ? 'Ho preparato la proposta: confermala qui sopra.' : '');
+    if (answer && S.careerId === careerId) {
+      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, at: Date.now() }));
+    }
+  } catch (e) {
+    if (e?.name === 'AbortError' || S.dof.abort?.signal.aborted) toast('Risposta del DS interrotta.');
+    else if (e?.code === 'not_granted') { S.dof.denied = true; toast('Il DS non è autorizzato su questa pagina.'); }
+    else if (e?.code === 'rate_limited') toast('Troppe richieste al DS: riprova tra qualche minuto.');
+    else if (e?.code === 'invalid_argument') { S.canWrite = false; toast(errText(e)); }
+    else toast('Il DS non ha risposto: riprova.');
+    if (S.dof.pendingText) $('#dof-text').value = text;
+  } finally {
+    S.dof.busy = false;
+    S.dof.streaming = '';
+    S.dof.pendingText = '';
+    S.dof.abort = null;
+    renderDof();
+  }
+}
+
+async function closeProposal(id, status) {
+  if (!id) return;
+  try { await S.db.doc(`careers/${S.careerId}/proposals/${id}`).update({ status, closedBy: S.uid, closedAt: Date.now() }); } catch { /* the card stays until someone closes it */ }
+}
+
+async function confirmProposal(b) {
+  const pr = S.proposals.find((x) => x.id === b.dataset.id);
+  if (!pr || pr.status !== 'pending') return;
+  const v = proposalVerdict(pr);
+  if (!v.ok) { toast(verdictText(v, 'manca la motivazione.')); return; }
+  b.disabled = true;
+  const ok = SIGNING_KINDS.includes(pr.kind)
+    ? await commitSigning(pr.player, pr.op, pr.rationale)
+    : await commitDecision(player(pr.playerId), pr.d, pr.rationale);
+  if (ok) await closeProposal(pr.id, 'registered');
+  else b.disabled = false;
+}
+
+function editProposal(b) {
+  const pr = S.proposals.find((x) => x.id === b.dataset.id);
+  if (!pr) return;
+  if (SIGNING_KINDS.includes(pr.kind)) { signingForm(pr, pr.id); return; }
+  const p = player(pr.playerId);
+  if (p) decisionForm(p, pr, pr.id);
+  else toast(`${pr.playerName} non è più in rosa: scarta la proposta.`);
 }
 
 // ---------- import: CSV file or pasted table ----------
@@ -971,6 +1283,11 @@ const ACTIONS = {
   },
   'add-reason': () => $('#reasons').insertAdjacentHTML('beforeend', reasonLine()),
   'add-against': () => $('#against').insertAdjacentHTML('beforeend', againstLine()),
+  'dof-quick': (b) => sendToDof(QUICK[b.dataset.q]),
+  'dof-stop': () => S.dof.abort?.abort(),
+  'prop-ok': (b) => confirmProposal(b),
+  'prop-edit': (b) => editProposal(b),
+  'prop-no': async (b) => { b.disabled = true; await closeProposal(b.dataset.id, 'discarded'); },
   'compose-short': () => composeShort($('#p-name') ? val('p-name') : dlg.dataset.player),
 };
 
@@ -982,6 +1299,17 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && e.target.matches?.('tr[data-act]')) ACTIONS.player(e.target);
+});
+document.addEventListener('submit', (e) => {
+  if (e.target.id !== 'dof-form') return;
+  e.preventDefault();
+  sendToDof($('#dof-text').value);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'dof-text' && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    sendToDof(e.target.value);
+  }
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'career-select') { selectCareer(e.target.value); render(); }

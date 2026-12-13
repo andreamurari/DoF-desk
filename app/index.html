@@ -96,6 +96,20 @@ summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:
 .log p{margin:2px 0 0;color:var(--soft);font-size:15px}
 .empty{background:var(--panel);border-radius:14px;padding:clamp(20px,4vw,40px)}
 
+/* the DoF */
+.dof{margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)}
+.chat{display:grid;gap:10px;align-content:start;max-height:min(62vh,600px);overflow-y:auto;padding:2px;margin-bottom:12px}
+.msg{max-width:min(80ch,92%);padding:10px 14px;border-radius:12px;background:var(--panel);white-space:pre-wrap;overflow-wrap:anywhere}
+.msg small{display:block;font-size:12px;font-weight:600;color:var(--soft);margin-bottom:2px}
+.msg.user{justify-self:end;background:var(--blue);color:#fff}
+.msg.user small{color:#dbe4ff}
+.props{display:grid;gap:12px;margin-bottom:16px}
+.props:empty{display:none}
+.card{border:2px solid var(--blue);border-radius:12px;padding:14px 16px;display:grid;gap:8px}
+.card h3{margin:0}
+.dof-form{display:grid;gap:8px}
+.dof-form textarea{min-height:84px}
+
 /* dialog */
 dialog{border:0;border-radius:14px;padding:0;width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 24px);background:var(--bg);color:var(--ink)}
 dialog::backdrop{background:#0b0f1a99}

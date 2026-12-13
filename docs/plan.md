@@ -25,7 +25,7 @@ careers/{careerId}/windows/{windowId}   budget, foreigners signed, phase
 careers/{careerId}/candidates/{id}
 careers/{careerId}/academy/{id}
 careers/{careerId}/events/{eventId}     one document per decision or operation, with author
-careers/{careerId}/notes/{noteId}       the DoF's notebook (see Memory)
+careers/{careerId}/notes/{noteId}       the DoF's notebook (see Memory): n, text, kind, when, status, outcome
 careers/{careerId}/logs/{windowId}      end-of-window log (summary)
 data/users/{userId}/...                 personal preferences only
 ```
@@ -130,7 +130,7 @@ Done:
 
 Next:
 - **Paste a conversation** (done): paste a chat held elsewhere (up to 60,000 characters); the DoF proposes the decisions actually taken, one card each through the usual tool and checks, skips those already recorded or missing figures and lists what it skipped. The chat keeps a one-line note, not the pasted text.
-- **The DoF's notebook** (memory layer 3), optional: plans and promises the DoF wants to remember from one window to the next ("sell X in January if…"). Only if it adds no step for the group: the model writes it by itself.
+- **The DoF's notebook** (memory layer 3, done): the DoF writes it by itself through the `taccuino` tool, no confirmation: plans, promises, players to follow, the reason for a strategy, each with when to pick it up (next window, January, summer, end of season). One call adds and closes notes; at most 12 open, 220 characters each; closing needs an outcome. Open notes go into every prompt; the panel shows them and lets the group close one by hand. Stored in `careers/{id}/notes`, included in the backup.
 - Structured analysis cards (gaps, budget split by position) if the chat answers prove too loose.
 
 ## Phase 4 — Negotiations

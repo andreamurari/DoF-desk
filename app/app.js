@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, CANDIDATE_STATUS, OUTCOME_IT, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -157,6 +157,7 @@ function selectCareer(id) {
   S.candidates = [];
   S.searches = [];
   S.seasons = [];
+  S.notes = [];
   S.career = S.careers.find((c) => c.id === id) ?? null;
   try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
   if (!id) return;
@@ -179,6 +180,10 @@ function selectCareer(id) {
   ));
   S.unsub.push(S.db.collection(`${base}/seasons`).orderBy('at', 'desc').limit(5).onSnapshot(
     (snap) => { S.seasons = snap.docs.map((d) => ({ ...d.data(), id: d.id })); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/notes`).orderBy('at', 'desc').limit(60).onSnapshot(
+    (snap) => { S.notes = snap.docs.map((d) => ({ ...d.data(), id: d.id })); renderDof(); },
     (e) => status(errText(e))
   ));
   S.unsub.push(S.db.collection(`${base}/searches`).orderBy('at', 'desc').limit(30).onSnapshot(
@@ -1417,6 +1422,52 @@ function seasonCloseForm() {
   $('#n-out').addEventListener('change', () => { outcomeTouched = true; });
 }
 
+// ---------- the DoF's notebook: written by the DoF through its tool, read in every call ----------
+
+const openNotes = () => S.notes.filter((n) => n.status === 'open').sort((a, b) => a.n - b.n);
+
+function renderNotes() {
+  const box = $('#dof-notes');
+  if (!box) return;
+  const open = openNotes();
+  const closed = S.notes.filter((n) => n.status === 'closed').slice(0, 5);
+  $('#dof-notes-sum').textContent = `Taccuino del DS (${open.length ? `${open.length} ${open.length === 1 ? 'nota aperta' : 'note aperte'}` : 'vuoto'})`;
+  box.innerHTML = `<p class="note" style="margin:6px 0">Lo scrive il DS da solo: piani, promesse e giocatori da riprendere alla prossima finestra. Lo rilegge a ogni messaggio.</p>
+    ${open.length ? `<ul class="log">${open.map((n) => `<li><time>#${n.n}</time><div><b>${esc(n.text)}</b><p>${esc(NOTE_KINDS[n.kind] ?? n.kind)} · da riprendere: ${esc(NOTE_WHEN[n.when] ?? n.when)} · ${fmtDate(n.at)}</p>
+      <button type="button" class="quiet" data-act="note-close" data-id="${esc(n.id)}" style="padding:2px 10px;min-height:0"${dis()}>Chiudi</button></div></li>`).join('')}</ul>` : '<p class="note" style="margin:0">Nessuna nota aperta.</p>'}
+    ${closed.length ? `<p class="note" style="margin:8px 0 2px">Chiuse di recente</p><ul class="log">${closed.map((n) => `<li style="opacity:.6"><time>#${n.n}</time><div><b style="text-decoration:line-through">${esc(n.text)}</b><p>${esc(n.outcome ?? '')}</p></div></li>`).join('')}</ul>` : ''}`;
+}
+
+// taccuino: the DoF adds and closes its notes in one call, without asking the group.
+async function saveNotebook(input, noted) {
+  const r = readNotebook(input, openNotes());
+  if (r.error) return { esito: 'non aggiornato', problema: r.error };
+  const base = `careers/${S.careerId}/notes`;
+  const added = [];
+  const closed = [];
+  try {
+    for (const { note, outcome } of r.close) {
+      await S.db.doc(`${base}/${note.id}`).update({ status: 'closed', outcome, closedAt: Date.now() });
+      note.status = 'closed';
+      note.outcome = outcome;
+      closed.push(note.n);
+      noted.push({ op: 'close', n: note.n, outcome });
+    }
+    let next = Math.max(0, ...S.notes.map((x) => x.n ?? 0)) + 1;
+    for (const a of r.add) {
+      const doc = { n: next++, text: a.text, kind: a.kind, when: a.when, status: 'open', season: S.career.season?.number, window: S.career.window?.label, askedBy: S.uid, at: Date.now() };
+      const ref = await S.db.collection(base).add(clean(doc));
+      // Kept locally too, so that a second call in the same answer sees it.
+      S.notes = [{ ...doc, id: ref.id }, ...S.notes.filter((x) => x.id !== ref.id)];
+      added.push(doc.n);
+      noted.push({ op: 'add', n: doc.n, text: a.text });
+    }
+  } catch (e) {
+    return { esito: 'non aggiornato', problema: errText(e) };
+  }
+  return { esito: 'taccuino aggiornato', aggiunte: added.map((n) => `#${n}`), chiuse: closed.map((n) => `#${n}`), note_aperte: openNotes().length };
+}
+
 // ---------- paste a conversation: the DoF extracts the decisions as cards to confirm ----------
 
 const CONVO_MAX = 60000;
@@ -1452,7 +1503,7 @@ ${t}
 
 // ---------- backup: the whole career as a JSON file, restored as a new career ----------
 
-const BACKUP_COLLECTIONS = ['players', 'events', 'chat', 'proposals', 'reports', 'candidates', 'searches', 'seasons', 'windows'];
+const BACKUP_COLLECTIONS = ['players', 'events', 'chat', 'proposals', 'reports', 'candidates', 'searches', 'seasons', 'windows', 'notes'];
 const BACKUP_KIND = 'dof-desk-backup';
 
 async function careerBackup() {
@@ -1543,7 +1594,7 @@ function importBackupForm() {
   });
 }
 
-const BACKUP_LABEL = { players: 'giocatori', events: 'decisioni', chat: 'messaggi', proposals: 'proposte', reports: 'classifiche', candidates: 'profili', searches: 'ricerche', seasons: 'stagioni', windows: 'finestre' };
+const BACKUP_LABEL = { players: 'giocatori', events: 'decisioni', chat: 'messaggi', proposals: 'proposte', reports: 'classifiche', candidates: 'profili', searches: 'ricerche', seasons: 'stagioni', windows: 'finestre', notes: 'note del taccuino' };
 
 // ---------- the DoF: chat and proposals ----------
 
@@ -1565,6 +1616,7 @@ function dofSkeleton() {
     </div>
     <p class="note" id="dof-note"></p>
     <div class="props" id="dof-props"></div>
+    <details id="dof-notes-box"><summary id="dof-notes-sum">Taccuino del DS</summary><div id="dof-notes"></div></details>
     <div class="chat" id="dof-msgs" aria-live="polite"></div>
     <form id="dof-form" class="dof-form">
       <label for="dof-text">Scrivi al DS<textarea id="dof-text" rows="3" placeholder="Es. rinnoviamo Griffiths per 3 anni a 3.500 · ho trovato un DC: 24 anni, 68 OVR, 186 cm, €600k, €2.000 a settimana"></textarea></label>
@@ -1593,7 +1645,7 @@ const dofText = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 
 function msgsHTML() {
   const list = S.chat.map((m) => (m.role === 'assistant'
-    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}</div>`
+    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
     : `<div class="msg user"><small>${esc(nameOf(m.by))}</small>${esc(m.text)}</div>`));
   if (S.dof.pendingText) list.push(`<div class="msg user"><small>tu</small>${esc(S.dof.pendingText)}</div>`);
   if (S.dof.busy) list.push(`<div class="msg ds"><small>DS</small>${S.dof.streaming ? dofText(S.dof.streaming) : '<span class="note">Sta pensando…</span>'}</div>`);
@@ -1666,6 +1718,7 @@ function renderDof() {
   $('#dof-note').hidden = !note;
   const pending = S.proposals.filter((p) => p.status === 'pending');
   $('#dof-props').innerHTML = pending.length ? `<h3 style="margin:0">Proposte da confermare (${pending.length})</h3>${pending.map(proposalCard).join('')}` : '';
+  renderNotes();
   renderChat();
   $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
   $('#dof-stop').hidden = !S.dof.busy;
@@ -1719,7 +1772,7 @@ async function sendToDof(text, { shown } = {}) {
   if (!text || S.dof.busy || !S.sample || readOnly() || !S.career) return;
   const careerId = S.careerId;
   const history = S.chat.slice(-20).map((m) => ({ role: m.role, text: m.text, author: m.role === 'user' ? (m.by === S.uid ? S.myName : S.names[m.by]) || 'Allenatore' : 'DS' }));
-  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, seasons: S.seasons, history, message: { text, author: S.myName || 'Allenatore' } });
+  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, seasons: S.seasons, notes: S.notes, history, message: { text, author: S.myName || 'Allenatore' } });
   S.dof.busy = true;
   S.dof.streaming = '';
   S.dof.pendingText = display;
@@ -1727,6 +1780,7 @@ async function sendToDof(text, { shown } = {}) {
   $('#dof-text').value = '';
   renderDof();
   const created = [];
+  const noted = [];
   try {
     await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text: display, by: S.uid, at: Date.now() });
     S.dof.pendingText = '';
@@ -1734,6 +1788,7 @@ async function sendToDof(text, { shown } = {}) {
       tools: [
         { ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created) },
         { ...RANKING_TOOL, execute: (input) => saveRankingFromDof(input) },
+        { ...NOTEBOOK_TOOL, execute: (input) => saveNotebook(input, noted) },
       ],
       onText: ({ text: t }) => { S.dof.streaming = t; scheduleChat(); },
       signal: S.dof.abort.signal,
@@ -1742,7 +1797,7 @@ async function sendToDof(text, { shown } = {}) {
     });
     const answer = (out?.text ?? '').trim() || (created.length ? 'Ho preparato la proposta: confermala qui sopra.' : '');
     if (answer && S.careerId === careerId) {
-      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, at: Date.now() }));
+      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, notes: noted, at: Date.now() }));
     }
   } catch (e) {
     if (e?.name === 'AbortError' || S.dof.abort?.signal.aborted) toast('Risposta del DS interrotta.');
@@ -2084,6 +2139,11 @@ const ACTIONS = {
     await undoEvent(e);
   },
   'season-close': () => S.career && seasonCloseForm(),
+  'note-close': async (b) => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: chiudi la nota'; return; }
+    b.disabled = true;
+    await run(() => S.db.doc(`careers/${S.careerId}/notes/${b.dataset.id}`).update({ status: 'closed', outcome: `chiusa a mano da ${S.myName || 'un membro'}`, closedAt: Date.now() }), 'Nota chiusa.');
+  },
   'backup-export': (b) => exportBackup(b),
   'backup-import': () => importBackupForm(),
   'paste-convo': () => pasteConversationForm(),

@@ -174,6 +174,11 @@ MERCATO
 STAGIONE
 A metà e a fine stagione (o quando vogliono) gli utenti ti mandano la classifica: la trovi in SITUAZIONE IN CAMPIONATO, con i GF e GS confrontati col resto del campionato. Quando arriva, fai il bilancio: risultato rispetto alle attese per la categoria e per la rosa; attacco e difesa rispetto al campionato e quale reparto ha inciso, citando i giocatori; che cosa cambia per il mercato, i rinnovi e le cessioni. A fine stagione di' anche l'esito (promozione, playoff, salvezza, retrocessione) e le linee guida per la stagione dopo. Anche fuori dal bilancio, tieni conto della classifica: un club in lotta per la promozione e uno che rischia la retrocessione non fanno lo stesso mercato.
 
+TACCUINO
+- Il taccuino è la tua memoria tra una finestra e l'altra: lo leggi in TACCUINO DEL DS e lo scrivi con lo strumento taccuino, da solo, senza chiedere conferme. Il gruppo ti consulta quasi solo durante il mercato, quindi annota ciò che ti servirà alla prossima finestra.
+- Annota solo ciò che non è già nei dati: piani condizionati ("a gennaio vendi X se arriva un'offerta ≥ 1,5× il valore"), promesse fatte ("Y titolare questa stagione"), giocatori da seguire, il perché di una strategia. Non annotare decisioni registrate, contratti o cifre che l'app già conosce.
+- Una nota è una riga breve, con quando va ripresa. Quando una nota è fatta, superata o non vale più, chiudila con l'esito. All'inizio di una finestra riprendi le note di quella finestra.
+
 MOTIVAZIONI
 Ogni decisione registrata porta la sua motivazione, che resta nello storico e torna in tutte le decisioni future:
 - ragioni concrete e legate ai numeri: prezzo, ingaggio, età, potenziale, fit col ruolo citando gli attributi che lo provano (es. "PasC 78 e Vis 74: può fare il regista arretrato");
@@ -200,7 +205,7 @@ function playerLine(R, p) {
 }
 
 /** The club as it is now: budget, squad with attributes and rationales, warnings, recent decisions. */
-export function clubContext({ R, career, players, events = [], reports = [], candidates = [], seasons = [] }) {
+export function clubContext({ R, career, players, events = [], reports = [], candidates = [], seasons = [], notes = [] }) {
   const g = R.rulebook.general;
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
@@ -236,16 +241,18 @@ ${standingsContext({ R, career, reports })}
 
 ${seasonsContext({ R, seasons })}
 
+${notesContext(notes)}
+
 ULTIME DECISIONI
 ${events.filter((e) => !e.undone).slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')} · ${KIND_IT[e.kind] ?? e.kind}: ${e.playerName ?? ''} — ${e.short ?? ''}`).join('\n') || '- nessuna'}`;
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */
-export function buildPrompt({ R, career, players, events, reports, candidates, seasons, history, message }) {
+export function buildPrompt({ R, career, players, events, reports, candidates, seasons, notes, history, message }) {
   const convo = history.map((m) => `${m.role === 'assistant' ? 'DS' : m.author || 'Allenatore'}: ${m.text}`).join('\n\n');
   return `${systemPrompt({ R, career })}
 
-${clubContext({ R, career, players, events, reports, candidates, seasons })}
+${clubContext({ R, career, players, events, reports, candidates, seasons, notes })}
 
 CONVERSAZIONE FINORA
 ${convo || '(inizio della conversazione)'}
@@ -335,6 +342,76 @@ function seasonsContext({ R, seasons }) {
   const div = (id) => { try { return R.division(id).name; } catch { return id; } };
   return `STAGIONI CONCLUSE
 ${seasons.map((s) => `- Stagione ${s.number} (${s.year}/${String(s.year + 1).slice(2)}), ${div(s.division)}: ${s.position ? `${s.position}°, ` : ''}${OUTCOME_IT[s.outcome] ?? s.outcome}${s.points != null ? ` · ${s.points} pt` : ''}${s.gf != null ? ` · GF ${s.gf} GS ${s.ga}` : ''}${s.left?.length ? ` · usciti a fine contratto o prestito: ${s.left.join(', ')}` : ''}${s.notes ? ` · note: ${s.notes}` : ''}`).join('\n')}`;
+}
+
+// ---------- the DoF's notebook ----------
+
+export const NOTE_KINDS = { piano: 'piano', promessa: 'promessa', osservazione: 'da seguire', strategia: 'strategia' };
+export const NOTE_WHEN = { prossima: 'prossima finestra', invernale: 'mercato invernale', estivo: 'mercato estivo', fine: 'fine stagione', sempre: 'finché vale' };
+export const NOTES_MAX = 12;
+export const NOTE_MAX_LEN = 220;
+const WINDOW_SHORT = { 'Mercato estivo': 'estivo', 'Mercato invernale': 'invernale', 'Summer window': 'estivo', 'January window': 'invernale' };
+
+export const NOTEBOOK_TOOL = {
+  name: 'taccuino',
+  description: "Il tuo taccuino tra una finestra e l'altra: aggiungi note brevi e chiudi quelle fatte o superate, in una sola chiamata. Non serve conferma del gruppo.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      aggiungi: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            testo: { type: 'string', maxLength: NOTE_MAX_LEN, description: 'Una riga: cosa, a quale condizione, perché' },
+            tipo: { type: 'string', enum: Object.keys(NOTE_KINDS) },
+            quando: { type: 'string', enum: Object.keys(NOTE_WHEN), description: 'Quando riprenderla' },
+          },
+          required: ['testo', 'tipo', 'quando'],
+        },
+      },
+      chiudi: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { nota: { type: 'integer', description: 'Il numero della nota (#n)' }, esito: { type: 'string', description: 'Fatta, superata, non più valida: in poche parole' } },
+          required: ['nota', 'esito'],
+        },
+      },
+    },
+  },
+};
+
+/**
+ * taccuino input -> { add: [{ text, kind, when }], close: [{ note, outcome }] }, or an error for the model.
+ * open: the open notes; the limit counts the notes left open after closing and adding.
+ */
+export function readNotebook(input, open) {
+  const add = (input?.aggiungi ?? []).map((n) => ({ text: String(n?.testo ?? '').trim().replace(/\s+/g, ' '), kind: NOTE_KINDS[n?.tipo] ? n.tipo : 'piano', when: NOTE_WHEN[n?.quando] ? n.quando : 'prossima' }));
+  const close = (input?.chiudi ?? []).map((c) => ({ n: Number(c?.nota), outcome: String(c?.esito ?? '').trim() }));
+  if (!add.length && !close.length) return { error: 'Niente da fare: aggiungi o chiudi almeno una nota.' };
+  if (add.some((a) => !a.text)) return { error: 'Una nota da aggiungere è vuota.' };
+  const long = add.find((a) => a.text.length > NOTE_MAX_LEN);
+  if (long) return { error: `Nota troppo lunga (${long.text.length} caratteri, massimo ${NOTE_MAX_LEN}): accorciala.` };
+  const closing = [];
+  for (const c of close) {
+    const note = open.find((o) => o.n === c.n);
+    if (!note) return { error: `La nota #${c.n} non è tra quelle aperte (${open.map((o) => `#${o.n}`).join(', ') || 'nessuna'}).` };
+    if (!c.outcome) return { error: `Serve l'esito per chiudere la nota #${c.n}.` };
+    closing.push({ note, outcome: c.outcome });
+  }
+  const dupe = add.find((a) => open.some((o) => o.text.toLowerCase() === a.text.toLowerCase()));
+  if (dupe) return { error: `C'è già una nota uguale: "${dupe.text}".` };
+  const left = open.length - closing.length + add.length;
+  if (left > NOTES_MAX) return { error: `Il taccuino terrebbe ${left} note aperte, massimo ${NOTES_MAX}: chiudi quelle superate prima di aggiungerne.` };
+  return { add, close: closing };
+}
+
+function notesContext(notes) {
+  const open = notes.filter((n) => n.status === 'open').sort((a, b) => a.n - b.n);
+  if (!open.length) return 'TACCUINO DEL DS\nVuoto.';
+  return `TACCUINO DEL DS (note aperte)
+${open.map((n) => `- #${n.n} [${NOTE_KINDS[n.kind] ?? n.kind}, da riprendere: ${NOTE_WHEN[n.when] ?? n.when}] ${n.text} (scritta in stagione ${n.season ?? '?'}, ${WINDOW_SHORT[n.window] ? `mercato ${WINDOW_SHORT[n.window]}` : n.window ?? '?'})`).join('\n')}`;
 }
 
 // ---------- candidates (phase 4) ----------

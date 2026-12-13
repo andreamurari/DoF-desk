@@ -241,3 +241,30 @@ describe('season close', () => {
     assert.match(prompt, /Stagione 1 \(2026\/27\), League One: 2°, promossi · 88 pt · GF 70 GS 35 · usciti a fine contratto o prestito: Old Man/);
   });
 });
+
+describe("the DoF's notebook", () => {
+  const open = [{ id: 'x1', n: 1, text: 'Vendere Rossi a gennaio se arriva 1,5x', status: 'open' }, { id: 'x2', n: 2, text: 'Bianchi titolare', status: 'open' }];
+  test('adds and closes in one call, with kinds and timing', () => {
+    const r = dof.readNotebook({ aggiungi: [{ testo: '  Seguire  Verdi  ', tipo: 'osservazione', quando: 'invernale' }], chiudi: [{ nota: 2, esito: 'promessa mantenuta' }] }, open);
+    assert.deepEqual(r.add, [{ text: 'Seguire Verdi', kind: 'osservazione', when: 'invernale' }]);
+    assert.equal(r.close[0].note.id, 'x2');
+  });
+  test('refuses unknown notes, missing outcomes, duplicates, long notes, a full notebook', () => {
+    assert.match(dof.readNotebook({ chiudi: [{ nota: 9, esito: 'x' }] }, open).error, /#9 non è tra quelle aperte/);
+    assert.match(dof.readNotebook({ chiudi: [{ nota: 1, esito: '' }] }, open).error, /esito/);
+    assert.match(dof.readNotebook({ aggiungi: [{ testo: 'bianchi titolare', tipo: 'promessa', quando: 'fine' }] }, open).error, /già una nota/);
+    assert.match(dof.readNotebook({ aggiungi: [{ testo: 'x'.repeat(dof.NOTE_MAX_LEN + 1), tipo: 'piano', quando: 'fine' }] }, open).error, /troppo lunga/);
+    const full = Array.from({ length: dof.NOTES_MAX }, (_, i) => ({ id: `f${i}`, n: i + 1, text: `nota ${i}`, status: 'open' }));
+    assert.match(dof.readNotebook({ aggiungi: [{ testo: 'una in più', tipo: 'piano', quando: 'fine' }] }, full).error, /massimo/);
+    assert.equal(dof.readNotebook({ aggiungi: [{ testo: 'una in più', tipo: 'piano', quando: 'fine' }], chiudi: [{ nota: 1, esito: 'fatta' }] }, full).error, undefined);
+    assert.match(dof.readNotebook({}, open).error, /Niente da fare/);
+  });
+  test('open notes reach the prompt, closed ones do not', () => {
+    const career = { club: 'Invented Town', division: 'league-one', season: { number: 3, year: 2028 }, window: { label: 'Mercato invernale', budgetRemaining: 1000000 } };
+    const notes = [{ n: 4, text: 'Vendere Rossi se arriva 1,5x', kind: 'piano', when: 'invernale', status: 'open', season: 3, window: 'Mercato estivo' }, { n: 2, text: 'Vecchia nota', kind: 'piano', when: 'fine', status: 'closed' }];
+    const prompt = buildPrompt({ R, career, players: [], notes, events: [], reports: [], history: [], message: { text: 'x', author: 'A' } });
+    assert.match(prompt, /#4 \[piano, da riprendere: mercato invernale\] Vendere Rossi se arriva 1,5x \(scritta in stagione 3, mercato estivo\)/);
+    assert.doesNotMatch(prompt, /Vecchia nota/);
+    assert.match(prompt, /TACCUINO\n- Il taccuino è la tua memoria/);
+  });
+});

@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, bestEleven, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -246,6 +246,11 @@ const costLine = (cost) => (cost > 0 ? `Toglie dal budget ${money(cost)}` : cost
 const seasonLabel = (y) => (y ? `${y}/${String(Number(y) + 1).slice(2)}` : '');
 const active = () => S.players.filter((p) => (p.status ?? 'active') === 'active');
 const byRole = (a, b) => (POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99) || (b.ovr ?? 0) - (a.ovr ?? 0);
+// The role a player fits best (among those he plays) and his fit there.
+function fitCell(p) {
+  const f = bestSlot(p);
+  return f?.score == null ? '–' : `<b>${f.score}</b> <span class="note">${esc(f.slot)}</span>`;
+}
 const lastShort = (p) => (p.rationales?.length ? p.rationales[p.rationales.length - 1].short : '');
 
 function clubState(players = active()) {
@@ -390,8 +395,44 @@ function pitchSVG(players) {
   return `<svg viewBox="0 0 68 105" role="img" aria-label="Formazione 5-3-2 con i giocatori in rosa"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
 }
 
+// The squad table's order: a column and a direction, kept between visits on this device.
+const SQUAD_SORT = {
+  role: { label: 'Ruolo', dir: 1, cmp: byRole },
+  name: { label: 'Giocatore', dir: 1, cmp: (a, b) => surnameKey(a).localeCompare(surnameKey(b), 'it') },
+  age: { label: 'Età', dir: 1, cmp: (a, b) => (a.age ?? 99) - (b.age ?? 99) },
+  ovr: { label: 'OVR', dir: -1, cmp: (a, b) => (a.ovr ?? 0) - (b.ovr ?? 0) },
+  pot: { label: 'Potenziale', dir: -1, cmp: (a, b) => (a.potential ?? 0) - (b.potential ?? 0) },
+  fit: { label: 'Fit', dir: -1, cmp: (a, b) => (bestSlot(a).score ?? -1) - (bestSlot(b).score ?? -1) },
+  wage: { label: 'Ingaggio', dir: -1, cmp: (a, b) => (a.wage ?? 0) - (b.wage ?? 0) },
+  contract: { label: 'Contratto', dir: 1, cmp: (a, b) => (a.contractUntil ?? 9999) - (b.contractUntil ?? 9999) },
+};
+const surnameKey = (p) => String(p.name ?? '').trim().split(/\s+/).pop().toLowerCase();
+
+function squadSort() {
+  if (!S.squadSort) {
+    try { S.squadSort = JSON.parse(localStorage.getItem('dof.squadSort')) ?? null; } catch { /* storage unavailable */ }
+    if (!SQUAD_SORT[S.squadSort?.key]) S.squadSort = { key: 'role', dir: 1 };
+  }
+  return S.squadSort;
+}
+
+function setSquadSort(key, dir) {
+  const cur = squadSort();
+  S.squadSort = { key, dir: dir ?? (cur.key === key ? -cur.dir : SQUAD_SORT[key].dir) };
+  try { localStorage.setItem('dof.squadSort', JSON.stringify(S.squadSort)); } catch { /* storage unavailable */ }
+  render();
+}
+
+function sortHead(key, label = SQUAD_SORT[key].label) {
+  const st = squadSort();
+  const on = st.key === key;
+  return `<th aria-sort="${on ? (st.dir > 0 ? 'ascending' : 'descending') : 'none'}"><button type="button" class="sort${on ? ' on' : ''}" data-act="sort" data-key="${key}">${esc(label)}<span aria-hidden="true">${on ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</span></button></th>`;
+}
+
 function squadHTML() {
-  const act = active().sort(byRole);
+  const st = squadSort();
+  const sorter = SQUAD_SORT[st.key];
+  const act = active().sort((a, b) => sorter.cmp(a, b) * st.dir || byRole(a, b));
   const out = S.players.filter((p) => p.status === 'out' || p.status === 'loanedOut');
   const rows = act.map((p) => {
     const why = lastShort(p);
@@ -400,6 +441,7 @@ function squadHTML() {
       <td><span class="pos">${esc(p.position)}</span></td>
       <td class="num">${esc(p.age)}</td>
       <td class="num">${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td>
+      <td class="num">${fitCell(p)}</td>
       <td class="num">${money(p.wage)}</td>
       <td class="num">${esc(p.contractUntil ?? (p.loan ? 'prestito' : '–'))}</td>
       <td><span class="why${why ? '' : ' none'}">${why ? esc(why) : 'già in rosa, senza motivazione'}</span></td>
@@ -419,7 +461,8 @@ function squadHTML() {
       </div>
     </div>
     ${act.length
-      ? `<div class="scroll"><table class="stack"><thead><tr><th>Giocatore</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Ingaggio</th><th>Contratto</th><th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
+      ? `<label class="sort-mobile">Ordina per<select id="squad-sort">${Object.entries(SQUAD_SORT).map(([k, x]) => `<option value="${k}"${st.key === k ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
+        <div class="scroll"><table class="stack"><thead><tr>${sortHead('name')}${sortHead('role')}${sortHead('age')}${sortHead('ovr', 'OVR / POT')}${sortHead('fit')}${sortHead('wage')}${sortHead('contract')}<th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
          <p class="note" style="margin-top:8px">Tocca un giocatore per vederne la scheda, correggerla o prendere una decisione: rinnovo, cessione, svincolo, prestito.</p>`
       : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Importa CSV" accetta un file CSV o righe copiate da un foglio, anche con gli attributi. Il CSV si può far preparare a ChatGPT dalle schermate di FC: nella finestra di import trovi le istruzioni da copiare. Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
     ${out.length ? `<details><summary>Usciti e in prestito altrove (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}
@@ -2126,6 +2169,7 @@ const ACTIONS = {
     await undoEvent(e);
   },
   'season-close': () => S.career && seasonCloseForm(),
+  sort: (b) => setSquadSort(b.dataset.key),
   'note-close': async (b) => {
     if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: chiudi la nota'; return; }
     b.disabled = true;
@@ -2159,6 +2203,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.id === 'career-select') { selectCareer(e.target.value); render(); }
+  if (e.target.id === 'squad-sort') setSquadSort(e.target.value, SQUAD_SORT[e.target.value].dir);
 });
 dlg.addEventListener('input', () => {
   const s = $('#short');

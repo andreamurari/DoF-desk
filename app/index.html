@@ -85,6 +85,8 @@ tr.us td{background:var(--panel);font-weight:600}
 table{border-collapse:collapse;width:100%}
 th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{font-size:13px;color:var(--soft);font-weight:600}
+th button.sort{all:unset;cursor:pointer;font:inherit;color:inherit;white-space:nowrap}th button.sort:hover,th button.sort.on{color:var(--ink)}th button.sort:focus-visible{outline:2px solid var(--accent,#3b82f6);outline-offset:2px}
+.sort-mobile{display:none}
 tbody tr{cursor:pointer}
 tbody tr:hover{background:var(--panel)}
 td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -137,7 +139,7 @@ legend{font-weight:600;padding:0 6px}
 .hist p{margin:0 0 6px}
 .foot{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+@media(max-width:600px){.sort-mobile{display:flex;gap:8px;align-items:center;margin-bottom:6px}.sort-mobile select{width:auto}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
 </style>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>

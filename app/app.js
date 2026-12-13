@@ -208,6 +208,8 @@ function status(msg) { $('#status').textContent = msg; }
 let toastTimer = null;
 function toast(msg) {
   const t = $('#toast');
+  // An open modal dialog sits above the whole page: the message must live inside it to be seen.
+  if (dlg.open) { if (t.parentNode !== dlg) dlg.append(t); } else if (t.parentNode !== document.body) document.body.append(t);
   t.textContent = msg;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.textContent = ''; }, 6000);
@@ -549,6 +551,7 @@ async function fillNames() {
 const dlg = $('#dlg');
 
 function openDialog(html, submit, input) {
+  document.body.append($('#toast')); // out of the dialog before its content is replaced
   dlg.innerHTML = `<form id="f" novalidate>${html}</form>`;
   delete dlg.dataset.player;
   delete dlg.dataset.proposal;
@@ -852,7 +855,11 @@ async function saveSigning() {
   const rat = readRationale();
   const [res, extra] = signingChecks(p, op);
   const v = verdict([...res.violations, ...extra], rat);
-  if (!v.ok) { toast(verdictText(v, 'perché questo giocatore?')); return; }
+  if (!v.ok) {
+    toast(verdictText(v, 'perché questo giocatore?'));
+    if (!v.errors.length && v.noReasons) $('#reasons [data-k=text]')?.focus();
+    return;
+  }
   const proposalId = dlg.dataset.proposal;
   if (await commitSigning(p, op, rat)) {
     await closeProposal(proposalId, 'registered');
@@ -2403,4 +2410,4 @@ dlg.addEventListener('submit', (e) => {
   e.preventDefault();
   onSubmit?.();
 });
-dlg.addEventListener('close', () => { onSubmit = null; onInput = null; });
+dlg.addEventListener('close', () => { onSubmit = null; onInput = null; document.body.append($('#toast')); });

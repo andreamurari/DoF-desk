@@ -65,7 +65,7 @@ Players must be invited to the artifact as **Contributors**: Viewers can read bu
 - [ ] **Phase 3 — DoF: analysis & budget.** *In progress.* Done: chat with the DoF inside the app, decisions proposed by the model through a tool, checked by the rules engine and recorded with one click. Paste a conversation to extract its decisions as cards. Optional: the DoF's notebook.
 - [x] **Phase 4 — Transfer market.** Profiles (form, CSV, chat) with PlayStyles, role fit computed in code against the squad, searches ranked by the DoF and checked against rules and budget, the outcome recorded from the chat with one click, window close with its summary. The negotiation itself stays in FC.
 - [x] **Phase 5 — Ongoing management (trimmed).** The DoF is consulted during transfer windows: offers, renewals and expiries go through the chat as cards. Monthly academy report and staff checks dropped to keep the app light.
-- [ ] **Phase 6 — Window close & new season.** *In progress.* Done: window close with its log, season close (outcome, division, expiring contracts, loans, ages, summer window). Next: JSON export/import.
+- [x] **Phase 6 — Window close & new season.** Window close with its log, season close (final table, outcome, division, expiring contracts, loans, ages, summer window), undo of the latest decision on a player, JSON backup restored as a new career.
 - [ ] **Phase 7 — Beta.** 3–5 users, one full season each.
 - [ ] **Extra — Read screenshots directly.** Upload FC 26 screenshots (squad, player cards, scouting); Claude extracts the table data into the import preview, saved only after the user confirms. Planned after phase 4.
 

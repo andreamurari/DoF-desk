@@ -160,7 +160,8 @@ How the group works the market: for a role they get 4-5 profiles, the DoF ranks 
 
 - Auto-generated end-of-window log (done, see phase 4).
 - **Season close** (done): outcome suggested by the final table (direct promotion and relegation places; play-offs left to the user), next division within the rulebook, contracts ending this season (`contractUntil` ≤ year + 1) leaving at zero cost unless unticked, loans in ending, players out on loan coming back, ages + 1, the summer window opened with its budget. The season is saved in `careers/{id}/seasons` and reaches the DoF's prompt (STAGIONI CONCLUSE); the current-table block only reads this season's tables. Optional season review by the DoF.
-- JSON export/import: backup, and a path to a future level-3 migration.
+- **JSON backup** (done): "Scarica un backup" in Impostazioni downloads the career and all its collections as one JSON file (also copied to the clipboard, in case the page cannot download); "Ripristina da un backup" recreates it as a new career, so nothing is ever overwritten.
+- **Undo** (done): the latest decision on each player can be undone while its window is open. Signings delete the player (the profile goes back to its search, which reopens with the profiles it dropped); other decisions restore the player's status, exit, wage, contract and rationales; the budget, the foreign counter and the marquee count go back. The event stays in the log, marked as undone, and leaves the DoF's prompt and the window summary.
 
 ## Phase 7 — Beta
 

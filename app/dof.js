@@ -237,7 +237,7 @@ ${standingsContext({ R, career, reports })}
 ${seasonsContext({ R, seasons })}
 
 ULTIME DECISIONI
-${events.slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')} · ${KIND_IT[e.kind] ?? e.kind}: ${e.playerName ?? ''} — ${e.short ?? ''}`).join('\n') || '- nessuna'}`;
+${events.filter((e) => !e.undone).slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')} · ${KIND_IT[e.kind] ?? e.kind}: ${e.playerName ?? ''} — ${e.short ?? ''}`).join('\n') || '- nessuna'}`;
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */

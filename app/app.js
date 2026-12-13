@@ -294,7 +294,7 @@ function renderHeader() {
   S.barKey = key;
   const bar = $('#careerbar');
   const sel = S.careers.length > 1
-    ? `<label for="career-select" class="note" style="color:#dbe4ff">Carriera</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Senza nome')}</option>`).join('')}</select>`
+    ? `<label for="career-select" class="note" style="color:#dbe4ff">Carriera</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Senza nome')}${x.restoredAt ? ` (ripristino del ${fmtDate(x.restoredAt)})` : ''}</option>`).join('')}</select>`
     : '';
   bar.innerHTML = sel
     + (c ? `<button type="button" data-act="season-close"${dis()}>Chiudi la stagione</button><button type="button" data-act="career-edit"${dis()}>Impostazioni</button>` : '')
@@ -306,7 +306,7 @@ function emptyHTML() {
     <h2>Apri la carriera del gruppo</h2>
     <p>Indica club, categoria, stagione e budget. Poi inserisci la rosa: a mano o incollando una tabella. Da quel momento chi è invitato a questa pagina vede la stessa carriera, aggiornata in tempo reale.</p>
     ${readOnly() ? '<p class="note">Puoi solo leggere: per creare la carriera serve essere invitati come Collaboratore.</p>' : ''}
-    <button type="button" class="main" data-act="career-new"${dis()}>Crea la carriera</button>
+    <div class="row" style="justify-content:center"><button type="button" class="main" data-act="career-new"${dis()}>Crea la carriera</button><button type="button" data-act="backup-import"${dis()}>Ripristina da un backup</button></div>
   </div>`;
 }
 
@@ -438,8 +438,57 @@ function historyHTML() {
   if (!S.events.length) return '';
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
     <h2>Decisioni</h2>
-    <ul class="log">${S.events.map((e) => `<li><time>${fmtDate(e.at)}</time><div><b>${esc(KIND[e.kind] ?? e.kind)}: ${esc(e.playerName ?? '')}</b><p>${esc(e.short ?? '')}${e.by ? ` · <span data-uid="${esc(e.by)}">un membro</span>` : ''}</p></div></li>`).join('')}</ul>
+    <ul class="log">${S.events.map((e) => `<li${e.undone ? ' style="opacity:.55"' : ''}><time>${fmtDate(e.at)}</time><div><b${e.undone ? ' style="text-decoration:line-through"' : ''}>${esc(KIND[e.kind] ?? e.kind)}: ${esc(e.playerName ?? '')}</b><p>${esc(e.short ?? '')}${e.by ? ` · <span data-uid="${esc(e.by)}">un membro</span>` : ''}${e.undone ? ` · annullata${e.undoneBy === S.uid ? ' da te' : e.undoneBy ? ` da <span data-uid="${esc(e.undoneBy)}">un membro</span>` : ''}` : ''}</p>
+      ${canUndo(e) ? `<button type="button" class="quiet" data-act="undo" data-id="${esc(e.id)}" style="padding:2px 10px;min-height:0"${dis()}>Annulla</button>` : ''}</div></li>`).join('')}</ul>
+    <p class="note">Si può annullare l'ultima decisione su ogni giocatore, finché la finestra è aperta: rosa e budget tornano com'erano.</p>
   </section>`;
+}
+
+// ---------- undo: the last decision on a player, while its window is open ----------
+
+function inThisWindow(e) {
+  const c = S.career;
+  const w = c?.window ?? {};
+  if (w.openedAt) return e.at >= w.openedAt;
+  return (WINDOW_IT[e.window] ?? e.window) === (WINDOW_IT[w.label] ?? w.label) && e.season === c?.season?.number;
+}
+
+function canUndo(e) {
+  if (e.undone || !e.undo || !e.playerId || !inThisWindow(e)) return false;
+  // Only the latest decision on that player: an older one would undo on top of a newer one.
+  return !S.events.some((x) => x !== e && !x.undone && x.playerId === e.playerId && x.at > e.at);
+}
+
+async function undoEvent(e) {
+  if (!canUndo(e) || readOnly()) return false;
+  const c = S.career;
+  const base = `careers/${S.careerId}`;
+  return run(async () => {
+    if (e.type === 'signing') {
+      await S.db.doc(`${base}/players/${e.playerId}`).delete();
+      // The profile goes back to the market, and its search reopens with the profiles it dropped.
+      const cand = S.candidates.find((x) => x.status === 'signed' && norm(x.name) === norm(e.playerName));
+      if (cand) {
+        await S.db.doc(`${base}/candidates/${cand.id}`).update({ status: 'watch', closedAt: null });
+        const sr = cand.search?.id && S.searches.find((x) => x.id === cand.search.id && x.status === 'closed' && x.signed === cand.name);
+        if (sr) {
+          for (const id of sr.dropped ?? []) await S.db.doc(`${base}/candidates/${id}`).update({ status: 'watch', closedAt: null });
+          await S.db.doc(`${base}/searches/${sr.id}`).update({ status: 'open', signed: null, dropped: [], closedAt: null });
+        }
+      }
+    } else {
+      const b = e.undo.before;
+      await S.db.doc(`${base}/players/${e.playerId}`).update({ status: b.status, exit: b.exit ?? null, wage: b.wage, contractUntil: b.contractUntil, rationales: b.rationales ?? [] });
+    }
+    await S.db.doc(base).update({
+      window: {
+        budgetRemaining: (c.window?.budgetRemaining ?? 0) + (e.cost ?? 0),
+        foreignersSigned: Math.max(0, (c.window?.foreignersSigned ?? 0) - (e.undo.foreign ? 1 : 0)),
+      },
+      season: { marqueeUsed: Math.max(0, (c.season?.marqueeUsed ?? 0) - (e.undo.marquee ? 1 : 0)) },
+    });
+    await S.db.doc(`${base}/events/${e.id}`).update({ undone: true, undoneBy: S.uid, undoneAt: Date.now() });
+  }, `Annullata: ${(KIND[e.kind] ?? e.kind).toLowerCase()} di ${e.playerName}.`);
 }
 
 async function fillNames() {
@@ -500,7 +549,7 @@ function careerForm(c) {
       ${isNew ? '' : field('c-foreign', 'Stranieri presi in questa finestra', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
       ${isNew ? '' : field('c-marquee', 'Colpi stagionali usati', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
     </div>
-    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${isNew ? 'Crea la carriera' : 'Salva'}</button></div>`,
+    <div class="foot">${isNew ? `<button type="button" class="quiet" data-act="backup-import"${dis()}>Ripristina da un backup</button>` : '<button type="button" class="quiet" data-act="backup-export">Scarica un backup</button>'}<button type="submit" class="main"${dis()}>${isNew ? 'Crea la carriera' : 'Salva'}</button></div>`,
   async () => {
     if (!val('c-club') || num(val('c-budget')) == null) { toast('Servono almeno il nome del club e il budget trasferimenti.'); return; }
     const data = {
@@ -762,7 +811,7 @@ async function commitSigning(p, op, rat) {
       window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost, foreignersSigned: (c.window?.foreignersSigned ?? 0) + (foreign ? 1 : 0) },
       season: { marqueeUsed: (c.season?.marqueeUsed ?? 0) + (usedMarquee ? 1 : 0) },
     });
-    await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee, cost });
+    await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee, cost, undo: { foreign, marquee: usedMarquee } });
   }, `${p.name}: acquisto registrato.`);
   if (ok) await markSigned(p.name);
   return ok;
@@ -881,7 +930,9 @@ async function commitDecision(p, d, rat) {
   return run(async () => {
     await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean(patch));
     if (cost) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost } });
-    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee: k === 'sale' ? d.fee : 0, cost });
+    // What the player was before, so that the decision can be undone in this window.
+    const before = { status: p.status ?? 'active', exit: p.exit ?? null, wage: p.wage ?? null, contractUntil: p.contractUntil ?? null, rationales: p.rationales ?? [] };
+    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee: k === 'sale' ? d.fee : 0, cost, undo: { before } });
   }, k === 'return' ? `${p.name} è rientrato.` : `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
 }
 
@@ -1093,11 +1144,12 @@ async function setCandidateStatus(id, status) {
 
 // Closes a search: the candidates still open are dropped; signed names the one bought, if any.
 async function closeSearch(id, signed = null) {
+  const open = S.candidates.filter((c) => c.search?.id === id && c.status === 'watch' && c.name !== signed);
   return run(async () => {
-    for (const x of S.candidates.filter((c) => c.search?.id === id && c.status === 'watch' && c.name !== signed)) {
+    for (const x of open) {
       await S.db.doc(`careers/${S.careerId}/candidates/${x.id}`).update({ status: 'dropped', closedAt: Date.now() });
     }
-    await S.db.doc(`careers/${S.careerId}/searches/${id}`).update({ status: 'closed', signed, closedAt: Date.now() });
+    await S.db.doc(`careers/${S.careerId}/searches/${id}`).update({ status: 'closed', signed, dropped: open.map((x) => x.id), closedAt: Date.now() });
   });
 }
 
@@ -1173,7 +1225,7 @@ function windowSummary() {
   const c = S.career;
   const w = c.window ?? {};
   const label = WINDOW_IT[w.label] ?? w.label;
-  const inWindow = S.events.filter((e) => (w.openedAt ? e.at >= w.openedAt : (!e.window || (WINDOW_IT[e.window] ?? e.window) === label) && (e.season == null || e.season === c.season?.number)));
+  const inWindow = S.events.filter((e) => !e.undone && (w.openedAt ? e.at >= w.openedAt : (!e.window || (WINDOW_IT[e.window] ?? e.window) === label) && (e.season == null || e.season === c.season?.number)));
   const act = active();
   return {
     season: c.season?.number, label, budgetStart: w.budgetStart ?? null, budgetEnd: w.budgetRemaining ?? null,
@@ -1397,6 +1449,101 @@ ${t}
     $('#cv-go').disabled = !n || n > CONVO_MAX || !S.sample || readOnly() || S.dof.busy;
   });
 }
+
+// ---------- backup: the whole career as a JSON file, restored as a new career ----------
+
+const BACKUP_COLLECTIONS = ['players', 'events', 'chat', 'proposals', 'reports', 'candidates', 'searches', 'seasons', 'windows'];
+const BACKUP_KIND = 'dof-desk-backup';
+
+async function careerBackup() {
+  const base = `careers/${S.careerId}`;
+  const career = (await S.db.doc(base).get()).data() ?? {};
+  const collections = {};
+  for (const name of BACKUP_COLLECTIONS) {
+    const snap = await S.db.collection(`${base}/${name}`).get();
+    collections[name] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+  return { kind: BACKUP_KIND, version: 1, exportedAt: Date.now(), career, collections };
+}
+
+async function exportBackup(b) {
+  if (!S.careerId) return;
+  b.disabled = true;
+  try {
+    const data = await careerBackup();
+    const text = JSON.stringify(data);
+    const name = `dof-${String(data.career.club || 'carriera').toLowerCase().replace(/[^a-z0-9]+/g, '-')}-s${data.career.season?.number ?? ''}-${new Date().toISOString().slice(0, 10)}.json`;
+    const count = Object.values(data.collections).reduce((n, l) => n + l.length, 0);
+    try {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+      a.download = name;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch { /* downloads blocked: the copy below still works */ }
+    try { await navigator.clipboard.writeText(text); } catch { /* clipboard unavailable */ }
+    toast(`Backup pronto (${count} documenti): scaricato come ${name} e copiato negli appunti. Se il download non parte, incollalo in un file di testo.`);
+  } catch (e) {
+    toast(`Backup non riuscito: ${errText(e)}`);
+  } finally {
+    b.disabled = false;
+  }
+}
+
+/** Reads a backup file's text: the parsed backup, or an error in Italian. */
+function readBackup(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { return { error: 'Non è un JSON valido: incolla il file intero.' }; }
+  if (data?.kind !== BACKUP_KIND || !data.career || typeof data.collections !== 'object') return { error: 'Non è un backup di DoF Desk.' };
+  if (data.version > 1) return { error: 'Backup di una versione più nuova dell\'app.' };
+  return { data };
+}
+
+function importBackupForm() {
+  let parsed = null;
+  openDialog(`${head('Ripristina da un backup', 'Crea una carriera nuova con tutti i dati del backup: quella attuale resta com\'è.')}
+    <label for="b-file">File di backup<input type="file" id="b-file" accept=".json,application/json,.txt,text/plain"></label>
+    <label for="b-text">Oppure incolla il contenuto<textarea id="b-text" rows="5" placeholder='{"kind":"dof-desk-backup", …}'></textarea></label>
+    <div id="b-prev"></div>
+    <div class="foot"><span></span><button type="submit" class="main" id="b-go" disabled>Ripristina come nuova carriera</button></div>`,
+  async () => {
+    if (!parsed || readOnly()) return;
+    const go = $('#b-go');
+    go.disabled = true;
+    let id = null;
+    const { id: _old, ...career } = parsed.career;
+    const ok = await run(async () => {
+      id = (await S.db.collection('careers').add(clean({ ...career, restoredFrom: parsed.exportedAt, restoredBy: S.uid, restoredAt: Date.now() }))).id;
+      const all = BACKUP_COLLECTIONS.flatMap((name) => (parsed.collections[name] ?? []).map((d) => [name, d]));
+      for (const [i, [name, d]] of all.entries()) {
+        if (i % 10 === 0) go.textContent = `Ripristino ${i + 1} di ${all.length}…`;
+        const { id: docId, ...body } = d;
+        await S.db.collection(`careers/${id}/${name}`).doc(docId).set(clean(body));
+      }
+    }, 'Carriera ripristinata.');
+    if (ok) { closeDialog(); selectCareer(id); render(); }
+  },
+  () => {
+    const t = val('b-text');
+    const r = t ? readBackup(t) : null;
+    parsed = r?.data ?? null;
+    $('#b-go').disabled = !parsed || readOnly();
+    $('#b-prev').innerHTML = !r ? '' : r.error ? `<p class="note">${esc(r.error)}</p>`
+      : `<p style="margin:0"><b>${esc(parsed.career.club || 'Carriera')}</b> · ${esc(divName(parsed.career.division))} · stagione ${esc(parsed.career.season?.number ?? '–')} · backup del ${fmtDate(parsed.exportedAt)}</p>
+        <p class="note" style="margin:0">${BACKUP_COLLECTIONS.map((n) => [n, parsed.collections[n]?.length ?? 0]).filter(([, k]) => k).map(([n, k]) => `${k} ${BACKUP_LABEL[n]}`).join(' · ')}</p>`;
+  });
+  $('#b-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 20_000_000) { toast('File troppo grande per un backup.'); return; }
+    $('#b-text').value = await file.text();
+    onInput?.($('#f'));
+  });
+}
+
+const BACKUP_LABEL = { players: 'giocatori', events: 'decisioni', chat: 'messaggi', proposals: 'proposte', reports: 'classifiche', candidates: 'profili', searches: 'ricerche', seasons: 'stagioni', windows: 'finestre' };
 
 // ---------- the DoF: chat and proposals ----------
 
@@ -1929,7 +2076,16 @@ const ACTIONS = {
   },
   'copy-cand-gpt': () => copyText(CAND_GPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate dei candidati.'),
   'window-close': () => windowCloseForm(),
+  undo: async (b) => {
+    const e = S.events.find((x) => x.id === b.dataset.id);
+    if (!e) return;
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Conferma: annulla ${(KIND[e.kind] ?? e.kind).toLowerCase()}`; return; }
+    b.disabled = true;
+    await undoEvent(e);
+  },
   'season-close': () => S.career && seasonCloseForm(),
+  'backup-export': (b) => exportBackup(b),
+  'backup-import': () => importBackupForm(),
   'paste-convo': () => pasteConversationForm(),
   'compose-short': () => composeShort($('#p-name') ? val('p-name') : dlg.dataset.player),
 };

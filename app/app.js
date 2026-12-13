@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, CANDIDATE_STATUS, CANDIDATE_TOOL, PLAN_TOOL, PROPOSAL_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readCandidate, readPlan, readProposal, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, CANDIDATE_STATUS, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -155,6 +155,7 @@ function selectCareer(id) {
   S.proposals = [];
   S.reports = [];
   S.candidates = [];
+  S.searches = [];
   S.career = S.careers.find((c) => c.id === id) ?? null;
   try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
   if (!id) return;
@@ -173,6 +174,10 @@ function selectCareer(id) {
   ));
   S.unsub.push(S.db.collection(`${base}/candidates`).orderBy('at', 'desc').limit(80).onSnapshot(
     (snap) => { S.candidates = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/searches`).orderBy('at', 'desc').limit(30).onSnapshot(
+    (snap) => { S.searches = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
     (e) => status(errText(e))
   ));
   S.unsub.push(S.db.collection(`${base}/reports`).orderBy('at', 'desc').limit(6).onSnapshot(
@@ -873,68 +878,88 @@ async function commitDecision(p, d, rat) {
   }, k === 'return' ? `${p.name} è rientrato.` : `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
 }
 
-// ---------- the market: candidates, role fit, offer plans, window close ----------
+// ---------- the market: candidates, role fit, searches ranked by the DoF, window close ----------
 
-const openCandidates = () => S.candidates.filter((c) => c.status === 'watch' || c.status === 'negotiating');
+// A search: the 4-5 profiles for a role, in the DoF's order of preference (careers/{id}/searches). The coach buys the
+// first he can in FC and brings only the outcome; recording the signing closes the search and drops the others.
+const openCandidates = () => S.candidates.filter((c) => c.status === 'watch');
 const candidate = (id) => S.candidates.find((c) => c.id === id);
 const surname = (name) => String(name ?? '').trim().split(/\s+/).pop();
+const openSearches = () => S.searches.filter((s) => s.status === 'open');
+
+function capText(cap) {
+  if (!cap || (cap.fee == null && cap.wage == null)) return '';
+  return [cap.fee != null ? `cartellino ${money(cap.fee)}` : '', cap.wage != null ? `ingaggio ${money(cap.wage)}/sett` : '', cap.years ? `${cap.years} anni` : ''].filter(Boolean).join(' · ');
+}
+
+function candidateRow(x, ranked) {
+  const { fit, diff } = candidateFit(x, S.players);
+  const sr = x.search;
+  return `<tr data-act="cand" data-id="${esc(x.id)}" tabindex="0"${sr?.avoid ? ' style="opacity:.6"' : ''}>
+    ${ranked ? `<td class="num"><b>${esc(sr?.rank ?? '')}°</b></td>` : ''}
+    <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}${sr?.avoid ? '<span class="tag">sconsigliato</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}</span>${ranked && sr?.why ? `<br><span class="note">${esc(sr.why)}</span>` : ''}</td>
+    <td class="num">${esc(x.age ?? '–')}</td>
+    <td class="num">${esc(x.ovr ?? '–')}${x.potential ? ` / ${esc(x.potential)}` : ''}</td>
+    <td class="num"><b>${fit.score ?? '–'}</b>${diff != null ? ` <span class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff}</span>` : ''}</td>
+    <td class="num">${x.height ? `${esc(x.height)} cm` : '–'}${fit.heightOff ? ` <span class="down">${fit.heightOff > 0 ? '+' : ''}${fit.heightOff}</span>` : ''}</td>
+    <td class="num">${x.loan ? '' : `${money(x.askingFee)}<br>`}${money(x.askingWage)}/sett${ranked && capText(sr?.cap) ? `<br><span class="note">tetto: ${esc(capText(sr.cap))}</span>` : ''}</td>
+  </tr>`;
+}
+
+const CAND_HEAD = (ranked) => `<thead><tr>${ranked ? '<th>#</th>' : ''}<th>Candidato</th><th>Età</th><th>OVR / POT</th><th>Fit (vs rosa)</th><th>Altezza</th><th>Chiede</th></tr></thead>`;
 
 function marketHTML() {
   const c = S.career;
   const open = openCandidates();
-  const closed = S.candidates.filter((x) => x.status === 'signed' || x.status === 'dropped');
+  const searches = openSearches().map((s) => ({ s, list: open.filter((x) => x.search?.id === s.id).sort((a, b) => a.search.rank - b.search.rank) }));
+  const loose = open.filter((x) => !x.search?.id || !searches.some((g) => g.s.id === x.search.id));
   const roles = squadByRole(S.players);
-  const bySlot = ROLE_SLOTS.map((slot) => ({ slot, list: open.filter((x) => candidateSlot(x).id === slot.id) })).filter((g) => g.list.length);
-  const row = (x) => {
-    const { fit, diff } = candidateFit(x, S.players);
-    const pl = x.plan;
-    return `<tr data-act="cand" data-id="${esc(x.id)}" tabindex="0">
-      <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}</span></td>
-      <td class="num">${esc(x.age ?? '–')}</td>
-      <td class="num">${esc(x.ovr ?? '–')}${x.potential ? ` / ${esc(x.potential)}` : ''}</td>
-      <td class="num"><b>${fit.score ?? '–'}</b>${diff != null ? ` <span class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff}</span>` : ''}</td>
-      <td class="num">${x.height ? `${esc(x.height)} cm` : '–'}${fit.heightOff ? ` <span class="down">${fit.heightOff > 0 ? '+' : ''}${fit.heightOff}</span>` : ''}</td>
-      <td class="num">${x.loan ? '' : `${money(x.askingFee)}<br>`}${money(x.askingWage)}/sett</td>
-      <td>${esc(CANDIDATE_STATUS[x.status])}${pl ? `<br><span class="note">max ${money(pl.maxFee)} · ${money(pl.maxWage)}/sett · ${esc(pl.years ?? '–')} anni</span>` : ''}</td>
-    </tr>`;
+  const mine = (slotId) => {
+    const ps = roles.find((r) => r.slot.id === slotId)?.players.slice(0, 3) ?? [];
+    return ps.length ? ps.map(({ p, fit }) => `${esc(surname(p.name))} ${fit.score ?? '–'}${fit.natural ? '' : '*'}`).join(', ') : 'nessuno per questo ruolo';
   };
+  const byRole = ROLE_SLOTS.map((slot) => ({ slot, list: loose.filter((x) => candidateSlot(x).id === slot.id) })).filter((g) => g.list.length);
+  const closed = S.searches.filter((s) => s.status === 'closed').slice(0, 10);
+  const canAsk = loose.length && S.sample && !readOnly();
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       <div><h2 style="margin:0">Mercato</h2><p class="note" style="margin:4px 0 0">${esc(WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra')} · budget residuo ${money(c.window?.budgetRemaining)}</p></div>
       <div class="row">
-        <button type="button" class="main" data-act="cand-new"${dis()}>Nuovo candidato</button>
-        <button type="button" data-act="cand-import"${dis()}>Importa candidati</button>
-        <button type="button" data-act="cand-ask"${open.length && S.sample && !readOnly() && !S.dof.busy ? '' : ' disabled'}>Chiedi al DS chi prendere</button>
+        <button type="button" class="main" data-act="cand-import"${dis()}>Importa profili</button>
+        <button type="button" data-act="cand-new"${dis()}>Nuovo profilo</button>
         <button type="button" class="quiet" data-act="window-close"${dis()}>Chiudi la finestra</button>
       </div>
     </div>
-    ${bySlot.length ? bySlot.map(({ slot, list }) => {
-      const mine = roles.find((r) => r.slot.id === slot.id).players.slice(0, 3);
-      return `<h3 style="margin:18px 0 2px">${esc(slot.label)} <span class="note">${slot.height[0]}-${slot.height[1]} cm</span></h3>
-        <p class="note" style="margin:0 0 4px">In rosa: ${mine.length ? mine.map(({ p, fit }) => `${esc(surname(p.name))} ${fit.score ?? '–'}${fit.natural ? '' : '*'}`).join(', ') : 'nessuno per questo ruolo'}</p>
-        <div class="scroll"><table class="stack"><thead><tr><th>Candidato</th><th>Età</th><th>OVR / POT</th><th>Fit (vs rosa)</th><th>Altezza</th><th>Chiede</th><th>Stato</th></tr></thead><tbody>${list.sort((a, b) => (candidateFit(b, S.players).fit.score ?? -1) - (candidateFit(a, S.players).fit.score ?? -1)).map(row).join('')}</tbody></table></div>`;
-    }).join('')
-    : `<div class="empty"><h3>Nessun candidato</h3><p>Aggiungi i giocatori che hai trovato in FC: con il modulo, da un CSV (anche preparato da ChatGPT dagli screenshot) o descrivendoli al DS in chat, che li salva lui. Il fit per ruolo lo calcola l'app sugli attributi chiave del vostro 5-3-2 e lo confronta con chi è già in rosa.</p></div>`}
-    <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo non naturale (*). Tra parentesi la differenza con il migliore in rosa per quel ruolo.</p>
-    ${closed.length ? `<details><summary>Presi o scartati (${closed.length})</summary><ul class="log">${closed.map((x) => `<li><time>${x.closedAt ? fmtDate(x.closedAt) : ''}</time><div><b><button type="button" class="quiet" data-act="cand" data-id="${esc(x.id)}" style="padding:0;min-height:0">${esc(x.name)}</button></b><p>${esc(CANDIDATE_STATUS[x.status])} · ${esc(candidateSlot(x).id)}</p></div></li>`).join('')}</ul></details>` : ''}
+    ${searches.map(({ s, list }) => `<div style="margin-top:18px">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(s.label)} <span class="note">${esc(SLOT_BY_ID_APP(s.slot)?.label ?? s.slot)}</span></h3>
+        <button type="button" class="quiet" data-act="search-close" data-id="${esc(s.id)}"${dis()}>Non preso nessuno: chiudi</button></div>
+        <p class="note" style="margin:2px 0 4px">In ordine di preferenza del DS. In rosa per il ruolo: ${mine(s.slot)}. Prendete il primo che riuscite e scrivete al DS solo l'esito.</p>
+        <div class="scroll"><table class="stack">${CAND_HEAD(true)}<tbody>${list.map((x) => candidateRow(x, true)).join('')}</tbody></table></div>
+      </div>`).join('')}
+    ${byRole.length ? `<div style="margin-top:18px">
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">Da ordinare</h3>
+        <button type="button" class="main" data-act="cand-ask"${canAsk ? '' : ' disabled'}>Chiedi al DS di ordinarli</button></div>
+        ${byRole.map(({ slot, list }) => `<p class="note" style="margin:10px 0 4px"><b>${esc(slot.label)}</b> ${slot.height[0]}-${slot.height[1]} cm · in rosa: ${mine(slot.id)}</p>
+        <div class="scroll"><table class="stack">${CAND_HEAD(false)}<tbody>${list.map((x) => candidateRow(x, false)).join('')}</tbody></table></div>`).join('')}
+      </div>` : ''}
+    ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessun profilo da valutare</h3><p>Quando avete i 4-5 profili per un ruolo, incollateli al DS in chat oppure importateli da CSV (anche preparato da ChatGPT dagli screenshot): il DS li mette in ordine di preferenza. Il fit per ruolo lo calcola l'app sugli attributi chiave del vostro 5-3-2 e lo confronta con chi è già in rosa.</p></div>` : ''}
+    <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo non naturale (*). Accanto, la differenza con il migliore in rosa per quel ruolo.</p>
+    ${closed.length ? `<details><summary>Ricerche chiuse (${closed.length})</summary><ul class="log">${closed.map((s) => `<li><time>${s.closedAt ? fmtDate(s.closedAt) : ''}</time><div><b>${esc(s.label)}</b><p>${s.signed ? `preso ${esc(s.signed)}` : 'nessuno preso'}</p></div></li>`).join('')}</ul></details>` : ''}
   </section>`;
 }
 
-// The offer plan's checks against the club as it is now: rules on the worst case, plus missing "despite".
-function planVerdict(x, plan = x.plan) {
-  if (!plan) return null;
-  const res = R.validateOfferPlan(clubState(), { player: { ...x, age: x.age ?? 0 }, opening: plan.opening, maxFee: plan.maxFee, maxWage: plan.maxWage, years: plan.years, marquee: plan.marquee });
-  return verdict(res.violations, plan.rationale ?? { reasons: [], against: [] });
-}
+const SLOT_BY_ID_APP = (id) => ROLE_SLOTS.find((s) => s.id === id);
 
 function candidateCard(x) {
   const { slot, fit, best, diff } = candidateFit(x, S.players);
   const others = ROLE_SLOTS.map((s) => fitFor(x, s)).filter((f) => f.inRole && f.slot !== slot.id && f.score != null).sort((a, b) => b.score - a.score).slice(0, 3);
   const a = x.attributes ?? {};
-  const pl = x.plan;
-  const v = planVerdict(x);
-  const isOpen = x.status === 'watch' || x.status === 'negotiating';
+  const sr = x.search;
+  const isOpen = x.status === 'watch';
   openDialog(`${head(x.name, `${[x.position, x.altPositions].filter(Boolean).join(', ')} · ${x.age ?? '–'} anni · OVR ${x.ovr ?? '–'}${x.potential ? `/${x.potential}` : ''} · ${CANDIDATE_STATUS[x.status]}`)}
+    ${sr ? `<fieldset><legend>Ricerca: ${esc(sr.label)}</legend>
+      <p style="margin:0"><b>${esc(sr.rank)}ª scelta</b>${sr.avoid ? ' · sconsigliato' : ''}${capText(sr.cap) ? ` · tetto: ${esc(capText(sr.cap))}` : ''}</p>
+      <p style="margin:0">${esc(sr.why ?? '')}</p></fieldset>` : ''}
     <div class="grid">
       <div><span class="note">Provenienza</span><br>${esc(x.loan ? `in prestito da ${x.loan.parentClub || x.fromClub || '–'}` : [x.fromClub, x.fromLeague].filter(Boolean).join(' · ') || '–')}</div>
       <div><span class="note">Chiede</span><br>${x.loan ? '' : `${money(x.askingFee)} + `}${money(x.askingWage)}/sett</div>
@@ -947,48 +972,36 @@ function candidateCard(x) {
       <div class="scroll"><table><thead><tr><th>Attributo chiave</th><th>Peso</th><th>Valore</th></tr></thead><tbody>${Object.entries(slot.weights).map(([k, w]) => `<tr><td>${esc(k)}</td><td class="num">×${w}</td><td class="num">${a[k] ?? '–'}</td></tr>`).join('')}</tbody></table></div>
       <p class="note" style="margin:0">Altezza: ${x.height ? `${esc(x.height)} cm` : 'non indicata'} (range ${slot.height[0]}-${slot.height[1]})${fit.natural ? '' : fit.inRole ? ' · ruolo alternativo, −2' : ' · non gioca in questo ruolo, −8'}.${others.length ? ` Altri ruoli: ${others.map((f) => `${f.slot} ${f.score}`).join(', ')}.` : ''}</p>
     </fieldset>
-    <fieldset><legend>Piano d'offerta</legend>
-      ${pl ? `<p style="margin:0">Prima offerta <b>${money(pl.opening)}</b> · cartellino massimo <b>${money(pl.maxFee)}</b> · ingaggio massimo <b>${money(pl.maxWage)}</b>/sett · <b>${esc(pl.years ?? '–')}</b> anni${pl.marquee ? ' · colpo stagionale' : ''}</p>
-        ${pl.walkAway ? `<p style="margin:0">Si lascia perdere ${esc(pl.walkAway)}</p>` : ''}
-        <p class="note" style="margin:0">Caso peggiore: ${esc(costLine(R.operationCost({ fee: pl.maxFee ?? 0, wage: pl.maxWage ?? 0 })))}.</p>
-        ${pl.rationale?.short ? `<p style="margin:0"><b>${esc(pl.rationale.short)}</b></p>` : ''}
-        ${pl.rationale?.reasons?.length ? `<p class="note" style="margin:0">Perché: ${pl.rationale.reasons.map((r) => esc(r.text)).join('; ')}</p>` : ''}
-        ${pl.rationale?.against?.length ? `<p class="note" style="margin:0">Nonostante: ${pl.rationale.against.map((r) => esc(r.text)).join('; ')}</p>` : ''}
-        <ul class="checks">${[...v.errors.map((e) => ['error', `Vincolo: ${e.message}`]), ...v.missing.map((m) => ['warning', `Manca il "nonostante" per: ${m.message}`])].map(([k, t]) => `<li class="${k}">${esc(t)}</li>`).join('') || '<li class="clear">Il caso peggiore rispetta tutte le regole.</li>'}</ul>`
-      : '<p class="note" style="margin:0">Nessun piano. Chiedilo al DS prima di trattare: prima offerta, massimi e quando lasciar perdere.</p>'}
-    </fieldset>
     ${x.notes ? `<p class="note" style="margin:0">Note: ${esc(x.notes)}</p>` : ''}
     <div class="foot">
       <div class="row">
-        ${isOpen ? `<button type="button" data-act="cand-plan" data-id="${esc(x.id)}"${S.sample && !S.dof.busy && !readOnly() ? '' : ' disabled'}>${pl ? 'Rivedi il piano col DS' : 'Chiedi il piano al DS'}</button>` : ''}
         <button type="button" data-act="cand-edit" data-id="${esc(x.id)}"${dis()}>Modifica</button>
         ${isOpen ? `<button type="button" class="quiet" data-act="cand-status" data-id="${esc(x.id)}" data-status="dropped"${dis()}>Scarta</button>` : `<button type="button" class="quiet" data-act="cand-status" data-id="${esc(x.id)}" data-status="watch"${dis()}>Rimetti in osservazione</button>`}
         <button type="button" class="danger" data-act="cand-delete" data-id="${esc(x.id)}"${dis()}>Elimina</button>
       </div>
-      ${isOpen ? `<button type="submit" class="main"${dis()}>Affare chiuso: registra l'acquisto</button>` : '<span></span>'}
+      ${isOpen ? `<button type="submit" class="main"${dis()}>Preso: registra l'acquisto</button>` : '<span></span>'}
     </div>`,
   () => signFromCandidate(x));
 }
 
-// The deal is closed in the game: the signing form opens with the candidate and the plan's numbers, to correct with
-// the final ones. Recording it marks the candidate as signed (commitSigning).
+// Bought in the game without going through the chat: the signing form opens with the candidate's data, the cap (or
+// the asking price) and the DoF's reason from the search, to correct with the final numbers.
 function signFromCandidate(x) {
-  const pl = x.plan ?? {};
-  const fee = x.loan ? 0 : pl.maxFee ?? x.askingFee ?? 0;
+  const sr = x.search ?? {};
+  const fee = x.loan ? 0 : sr.cap?.fee ?? x.askingFee ?? 0;
   signingForm({
     title: `Acquisto: ${x.name}`,
     playerName: x.name,
-    player: { name: x.name, position: x.position, altPositions: x.altPositions, age: x.age, nationality: x.nationality, ovr: x.ovr, potential: x.potential, height: x.height, foot: x.foot, wage: pl.maxWage ?? x.askingWage, value: x.value, loan: x.loan, attributes: x.attributes },
-    op: { kind: x.loan ? 'loanIn' : fee ? 'transfer' : 'free', fee, years: pl.years, marquee: !!pl.marquee },
-    rationale: pl.rationale,
+    player: { name: x.name, position: x.position, altPositions: x.altPositions, age: x.age, nationality: x.nationality, ovr: x.ovr, potential: x.potential, height: x.height, foot: x.foot, wage: sr.cap?.wage ?? x.askingWage, value: x.value, loan: x.loan, attributes: x.attributes },
+    op: { kind: x.loan ? 'loanIn' : fee ? 'transfer' : 'free', fee, years: sr.cap?.years },
+    rationale: sr.why ? { reasons: [{ type: 'fit', text: sr.why }], against: [], short: `${sr.rank}ª scelta per ${sr.label}`.slice(0, 150) } : null,
   });
   toast('Metti le cifre finali concordate in FC prima di registrare.');
 }
 
-const CAND_EXTRA = ['c-club', 'c-league', 'c-fee', 'c-slot', 'c-notes'];
 
 function candidateForm(x = null) {
-  openDialog(`${head(x ? `Modifica: ${x.name}` : 'Nuovo candidato', 'Il fit per ruolo si calcola dagli attributi chiave: mettine più che puoi.')}
+  openDialog(`${head(x ? `Modifica: ${x.name}` : 'Nuovo profilo', 'Il fit per ruolo si calcola dagli attributi chiave: mettine più che puoi.')}
     <fieldset><legend>Mercato</legend>
       <div class="grid">
         ${field('c-club', 'Club', x?.fromClub)}
@@ -1000,7 +1013,7 @@ function candidateForm(x = null) {
       <p class="note" style="margin:0">L'ingaggio richiesto va in "Ingaggio a settimana", qui sotto.</p>
     </fieldset>
     ${playerFields(x ? { ...x, wage: x.askingWage } : { nationality: '' }, 'signing')}
-    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${x ? 'Salva' : 'Aggiungi il candidato'}</button></div>`,
+    <div class="foot"><span></span><button type="submit" class="main"${dis()}>${x ? 'Salva' : 'Aggiungi il profilo'}</button></div>`,
   async () => {
     const p = readPlayer();
     if (!p.name || p.age == null) { toast('Servono almeno nome ed età.'); return; }
@@ -1026,7 +1039,7 @@ Regole:
 
 function candidateImportForm() {
   const existing = new Map(S.candidates.filter((c) => c.status !== 'signed').map((c) => [norm(c.name), c]));
-  openDialog(`${head('Importa candidati', 'Da un CSV, anche preparato da ChatGPT dalle schermate dei giocatori.')}
+  openDialog(`${head('Importa profili', 'Da un CSV, anche preparato da ChatGPT dalle schermate dei giocatori. Poi il DS li mette in ordine.')}
     <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
     <label for="t-text">Oppure incolla le righe<textarea id="t-text" rows="6" placeholder="${esc(CAND_TEMPLATE)}"></textarea></label>
     <p class="note" style="margin:0">Colonne in più rispetto alla rosa: Club, Campionato, Prezzo (quanto chiede il club). Ingaggio = quello richiesto. Gli attributi con le abbreviazioni di FC 26 servono per il fit.</p>
@@ -1069,54 +1082,78 @@ async function setCandidateStatus(id, status) {
   return run(() => S.db.doc(`careers/${S.careerId}/candidates/${id}`).update({ status, closedAt: status === 'signed' || status === 'dropped' ? Date.now() : null }));
 }
 
-// A candidate with the signed player's name leaves the market once the signing is recorded.
+// Closes a search: the candidates still open are dropped; signed names the one bought, if any.
+async function closeSearch(id, signed = null) {
+  return run(async () => {
+    for (const x of S.candidates.filter((c) => c.search?.id === id && c.status === 'watch' && c.name !== signed)) {
+      await S.db.doc(`careers/${S.careerId}/candidates/${x.id}`).update({ status: 'dropped', closedAt: Date.now() });
+    }
+    await S.db.doc(`careers/${S.careerId}/searches/${id}`).update({ status: 'closed', signed, closedAt: Date.now() });
+  });
+}
+
+// A candidate with the signed player's name leaves the market once the signing is recorded, and his search closes.
 async function markSigned(name) {
-  const x = S.candidates.find((c) => (c.status === 'watch' || c.status === 'negotiating') && norm(c.name) === norm(name));
-  if (x) await setCandidateStatus(x.id, 'signed');
-}
-
-// salva_candidato: the DoF saves a player the coach described. Same name = update, keeping status and plan.
-async function saveCandidateFromDof(input) {
-  const r = readCandidate(input);
-  if (r.error) return { esito: 'non salvato', problema: r.error };
-  const data = r.candidate;
-  const old = S.candidates.find((c) => norm(c.name) === norm(data.name) && c.status !== 'signed');
-  try {
-    if (old) await S.db.doc(`careers/${S.careerId}/candidates/${old.id}`).update(clean({ ...data, attributes: { ...(old.attributes ?? {}), ...data.attributes }, updatedAt: Date.now() }));
-    else await S.db.collection(`careers/${S.careerId}/candidates`).add(clean({ ...data, status: 'watch', window: S.career.window?.label, season: S.career.season?.number, at: Date.now(), by: S.uid }));
-  } catch (e) {
-    return { esito: 'non salvato', problema: errText(e) };
+  const x = S.candidates.find((c) => c.status === 'watch' && norm(c.name) === norm(name));
+  if (!x) return;
+  await setCandidateStatus(x.id, 'signed');
+  if (x.search?.id && S.searches.some((s) => s.id === x.search.id && s.status === 'open')) {
+    await closeSearch(x.search.id, x.name);
+    toast(`Ricerca "${x.search.label}" chiusa: preso ${x.name}, gli altri profili sono scartati.`);
   }
-  const merged = { ...(old ?? {}), ...data, attributes: { ...(old?.attributes ?? {}), ...data.attributes }, status: old?.status ?? 'watch' };
-  const { slot, fit, best, diff } = candidateFit(merged, S.players);
-  return {
-    esito: old ? 'candidato aggiornato' : 'candidato salvato',
-    ruolo: slot.id, fit: fit.score, attributi_noti: `${Math.round(fit.coverage * 100)}% di quelli chiave per il ruolo`,
-    migliore_in_rosa: best ? `${best.p.name} ${best.fit.score ?? '?'}` : 'nessuno', differenza: diff,
-    costo_sul_budget: money(candidateCost(R, merged)),
-    extra_uk_irl: R.isForeign(merged),
-  };
 }
 
-// piano_offerta: the DoF's plan for a target, checked on the worst case before it is saved.
-async function savePlanFromDof(input) {
-  const r = readPlan(input, S.candidates);
-  if (r.error) return { esito: 'respinto', problema: r.error };
-  const { candidate: x, plan } = r;
-  const v = planVerdict(x, plan);
-  if (!v.ok) {
+// classifica_candidati: the DoF's order of preference for a search. Every profile it would buy must be buyable now
+// (fixed rules and budget, at the cap or the asking price), or the ranking goes back with the problems.
+async function saveRankingFromDof(input) {
+  const r = readRanking(input, S.candidates);
+  if (r.error) return { esito: 'respinta', problema: r.error };
+  const rows = r.entries.map((e) => {
+    const x = { ...(e.existing ?? {}), ...e.data, attributes: { ...(e.existing?.attributes ?? {}), ...(e.data.attributes ?? {}) }, slot: r.slot };
+    const fee = x.loan ? 0 : e.cap.fee ?? x.askingFee ?? 0;
+    const wage = e.cap.wage ?? x.askingWage ?? 0;
+    const res = R.validateSigning(clubState(), { player: { ...x, age: x.age ?? 0 }, fee, wage, years: x.loan ? null : e.cap.years });
+    return { e, x, errors: res.violations.filter((v) => v.severity === 'error'), warnings: res.violations.filter((v) => v.severity === 'warning') };
+  });
+  const blocked = rows.filter((w) => !w.e.avoid && w.errors.length);
+  if (blocked.length) {
     return {
-      esito: 'respinto',
-      vincoli_violati: v.errors.map((e) => e.message),
-      motivazioni_mancanti: v.missing.map((m) => ({ regola: m.rule, avviso: m.message })),
+      esito: 'respinta',
+      problemi: blocked.map((w) => ({ candidato: w.x.name, vincoli: w.errors.map((v) => v.message) })),
+      cosa_fare: 'Abbassa il tetto se il problema è il budget, oppure segna sconsigliato chi non si può comprare, e rimanda la classifica intera.',
     };
   }
+  const label = r.label;
   try {
-    await S.db.doc(`careers/${S.careerId}/candidates/${x.id}`).update(clean({ plan: { ...plan, by: S.uid, at: Date.now() }, status: 'negotiating' }));
-  } catch (e) {
-    return { esito: 'non salvato', problema: errText(e) };
+    // A profile in an older open search moves to this one; a search left empty closes.
+    const ref = await S.db.collection(`careers/${S.careerId}/searches`).add(clean({ label, slot: r.slot, status: 'open', size: rows.length, by: S.uid, at: Date.now() }));
+    for (const { e, x } of rows) {
+      const search = { id: ref.id, label, rank: e.rank, why: e.why, avoid: e.avoid, cap: e.cap };
+      const { id, ...data } = x;
+      if (e.existing) await S.db.doc(`careers/${S.careerId}/candidates/${e.existing.id}`).update(clean({ ...data, search, updatedAt: Date.now() }));
+      else await S.db.collection(`careers/${S.careerId}/candidates`).add(clean({ ...data, search, status: 'watch', window: S.career.window?.label, season: S.career.season?.number, at: Date.now(), by: S.uid }));
+    }
+    const moved = new Set(rows.map((w) => w.e.existing?.search?.id).filter(Boolean));
+    for (const sid of moved) {
+      const left = S.candidates.filter((c) => c.search?.id === sid && c.status === 'watch' && !rows.some((w) => w.e.existing?.id === c.id));
+      if (!left.length) await S.db.doc(`careers/${S.careerId}/searches/${sid}`).update({ status: 'closed', signed: null, closedAt: Date.now() });
+    }
+  } catch (err) {
+    return { esito: 'non salvata', problema: errText(err) };
   }
-  return { esito: `piano salvato: ${x.name} è in trattativa`, caso_peggiore: costLine(R.operationCost({ fee: plan.maxFee ?? 0, wage: plan.maxWage ?? 0 })), indicazioni_superate: v.warnings.map((w) => w.message) };
+  return {
+    esito: `ricerca "${label}" salvata con ${rows.length} profili`,
+    ordine: rows.map(({ e, x, warnings }) => {
+      const { fit, best, diff } = candidateFit(x, S.players);
+      return {
+        posizione: e.rank, nome: x.name, fit: fit.score, attributi_chiave_noti: `${Math.round(fit.coverage * 100)}%`,
+        migliore_in_rosa: best ? `${best.p.name} ${best.fit.score ?? '?'}` : 'nessuno', differenza: diff,
+        costo_sul_budget: money(R.operationCost({ fee: x.loan ? 0 : e.cap.fee ?? x.askingFee ?? 0, wage: e.cap.wage ?? x.askingWage ?? 0 })),
+        ...(e.avoid ? { sconsigliato: true } : {}),
+        ...(warnings.length ? { indicazioni_da_motivare_all_acquisto: warnings.map((v) => v.message) } : {}),
+      };
+    }),
+  };
 }
 
 // ---------- window close ----------
@@ -1182,7 +1219,7 @@ function windowCloseForm() {
 // ---------- the DoF: chat and proposals ----------
 
 const QUICK = {
-  mercato: "Guarda i candidati di mercato: per ogni ruolo dimmi chi prenderesti e in che ordine, confrontandoli con chi abbiamo (fit, fisico, età, costo sul budget), chi scarteresti e perché. Per i primi obiettivi prepara il piano d'offerta con piano_offerta.",
+  mercato: "Metti in ordine di preferenza i profili da ordinare, una ricerca per ruolo con classifica_candidati: confrontali con chi abbiamo (fit, fisico, età, costo sul budget), dai un tetto dove serve e segna chi sconsigli.",
   analisi: "Fai l'analisi di inizio finestra: lacune per ruolo rispetto al nostro modulo, chi cederesti e perché, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
   contratti: 'Guarda i contratti: chi rinnoveresti e a quali condizioni (anni e ingaggio), chi lasceresti andare in scadenza e chi cederesti adesso?',
   situazione: 'Riassumi la situazione del club in poche righe: budget, punti forti, punti deboli, priorità della finestra.',
@@ -1366,8 +1403,7 @@ async function sendToDof(text) {
     const out = await S.sample(prompt, {
       tools: [
         { ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created) },
-        { ...CANDIDATE_TOOL, execute: (input) => saveCandidateFromDof(input) },
-        { ...PLAN_TOOL, execute: (input) => savePlanFromDof(input) },
+        { ...RANKING_TOOL, execute: (input) => saveRankingFromDof(input) },
       ],
       onText: ({ text: t }) => { S.dof.streaming = t; scheduleChat(); },
       signal: S.dof.abort.signal,
@@ -1694,17 +1730,16 @@ const ACTIONS = {
   'cand-ask': () => sendToDof(QUICK.mercato),
   cand: (b) => { const x = candidate(b.dataset.id); if (x) candidateCard(x); },
   'cand-edit': (b) => { const x = candidate(b.dataset.id); if (x) candidateForm(x); },
+  'search-close': async (b) => {
+    if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: chiudi e scarta i profili'; return; }
+    b.disabled = true;
+    if (await closeSearch(b.dataset.id)) toast('Ricerca chiusa senza acquisti.');
+  },
   'cand-status': async (b) => { b.disabled = true; if (await setCandidateStatus(b.dataset.id, b.dataset.status)) closeDialog(); },
   'cand-delete': async (b) => {
     if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Conferma: elimina il candidato'; return; }
     const x = candidate(b.dataset.id);
     if (x && await run(() => S.db.doc(`careers/${S.careerId}/candidates/${x.id}`).delete(), `${x.name} eliminato dai candidati.`)) closeDialog();
-  },
-  'cand-plan': (b) => {
-    const x = candidate(b.dataset.id);
-    if (!x) return;
-    closeDialog();
-    sendToDof(`Prepara il piano d'offerta per ${x.name} con piano_offerta: prima offerta, cartellino e ingaggio massimi, anni, quando lasciar perdere${x.plan ? ' (rivedi quello attuale)' : ''}. Spiegami il ragionamento.`);
   },
   'copy-cand-gpt': () => copyText(CAND_GPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate dei candidati.'),
   'window-close': () => windowCloseForm(),

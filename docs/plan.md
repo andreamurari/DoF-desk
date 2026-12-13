@@ -135,20 +135,19 @@ Next:
 
 ## Phase 4 — Negotiations
 
+How the group works the market: for a role they get 4-5 profiles, the DoF ranks them, they buy the first they can in FC and bring only the outcome to the chat. The negotiation itself stays out of the app.
+
 **Done (first part):**
-- Candidates (`careers/{id}/candidates`): a form, a CSV import (extra columns Club, Campionato, Prezzo; instructions for ChatGPT from screenshots), or saved by the DoF from the chat through the `salva_candidato` tool. Status: watching, negotiating, signed, dropped.
-- **Role fit computed in code** (`app/dof.js`, `ROLE_SLOTS`): the eleven roles of the 5-3-2 with height range and weighted key attributes. Fit = weighted average of the key attributes − up to 8 for height outside the range (0.8 a cm) − 2 for an alternative position, − 8 for a role the player does not play; no score below half of the key attributes known. The same scale ranks the squad (ROSA PER RUOLO in the prompt) and the candidates (difference with the best squad player in the role).
-- **Offer plan** (`piano_offerta` tool, `validateOfferPlan`): opening bid, max fee, max weekly wage, years, walk-away point, rationale. The worst case (max fee + max wage) must pass every signing rule and the budget, or the plan goes back to the model with the violations.
-- "Affare chiuso": the signing form opens from the candidate with the plan's numbers and rationale, to correct with the final ones; recording it marks the candidate as signed. A DoF signing proposal for a saved candidate takes the candidate's data.
+- Profiles (`careers/{id}/candidates`): a form, a CSV import (extra columns Club, Campionato, Prezzo; instructions for ChatGPT from screenshots), or passed to the DoF in the chat.
+- **Role fit computed in code** (`app/dof.js`, `ROLE_SLOTS`): the eleven roles of the 5-3-2 with height range and weighted key attributes. Fit = weighted average of the key attributes − up to 8 for height outside the range (0.8 a cm) − 2 for an alternative position, − 8 for a role the player does not play; no score below half of the key attributes known. The same scale ranks the squad (ROSA PER RUOLO in the prompt) and the profiles (difference with the best squad player in the role).
+- **Searches ranked by the DoF** (`classifica_candidati` tool, `careers/{id}/searches`): one call per role with every profile in order of preference, each with its reason, an optional cap (fee, wage, years) and an "avoid" flag. Every profile not avoided must pass the fixed rules and the budget at its cap or asking price, or the whole ranking goes back to the model with the problems.
+- The outcome: the coach tells the DoF who was bought and for how much; the DoF proposes the signing (taking the profile's data), one click records it, the search closes and the other profiles are dropped. Without the chat: "Preso: registra l'acquisto" on the profile, prefilled with the cap and the DoF's reason. "Non preso nessuno" closes a search without a signing.
 - Window close: squad checks at close (24–26 blocks), summary (budget, signings, exits, renewals, wage bill) saved in `careers/{id}/windows`, next window opened with its budget and the foreign-signings counter reset; optional review by the DoF.
 
 **Still open:**
 
-- Candidate form with every needed field: height, key stats, alternative positions, PlayStyles, market value, nationality.
-- The DoF returns a reasoned ranking and an offer plan: opening bid, max fee, max wage, contract years, sell-on %, walk-away point.
-- **Post-validation**: every proposal passes through the validators before being shown. If it breaks a rule, the request goes back to the model with the violation.
-- The offer plan includes the rationale (reasons with evidence from the player's attributes, what is accepted anyway, short form); the app refuses to record a signing without it.
-- Enter the outcome (accepted, counter-offer, rejected) and the club state updates itself.
+- PlayStyles on profiles (and in the fit, if they matter for a role).
+- Dropped: a step-by-step offer plan and negotiation log, since the group negotiates in FC and brings only the outcome.
 
 ## Phase 5 — Ongoing management
 

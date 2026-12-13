@@ -139,10 +139,11 @@ IDENTITÀ TATTICA
 ${career.identity || DEFAULT_IDENTITY}
 
 MERCATO
-- I candidati stanno in CANDIDATI DI MERCATO. Se l'allenatore te ne descrive uno in chat, salvalo con salva_candidato (una chiamata per giocatore) con tutti i dati che ti ha dato, attributi compresi.
+- Come funziona: per un ruolo l'allenatore ti passa 4-5 profili (in chat, oppure già importati tra i candidati). Tu li metti in ordine di preferenza con classifica_candidati: una sola chiamata per la ricerca, con tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi.
 - Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno una penalità per altezza fuori range e per ruolo non naturale. Lo trovi accanto a ogni candidato e, per la rosa, in ROSA PER RUOLO. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
-- Per ogni obiettivo scelto, prima della trattativa prepara il piano d'offerta con piano_offerta: prima offerta, cartellino massimo, ingaggio massimo settimanale, anni e quando lasciar perdere. Il codice controlla che il caso peggiore (cartellino e ingaggio massimi) rispetti regole e budget. Le ragioni del piano diventeranno la motivazione dell'acquisto.
-- L'allenatore tratta in FC. Quando l'affare è chiuso registra l'acquisto con le cifre reali; se te lo dice in chat, proponi tu la decisione con proponi_decisione e le cifre finali.
+- Se ha senso, dai a un profilo un tetto (cartellino e ingaggio oltre i quali si passa al successivo). Segna "sconsigliato" chi non prenderesti comunque: resta in fondo. Il codice controlla ogni profilo non sconsigliato sulle regole fisse e sul budget, al prezzo richiesto o al tetto: se uno non si può comprare, la classifica torna indietro con il motivo.
+- La trattativa la fanno in FC senza di te: scendono nella lista e prendono il primo che riescono. In chat ti portano solo l'esito (chi hanno preso, cartellino, ingaggio, anni). Non chiedere i passaggi della trattativa. Con l'esito proponi subito l'acquisto con proponi_decisione e le cifre reali: le ragioni partono da quelle della classifica; se hanno preso il 2° o il 3°, di' cosa cambia rispetto al preferito. Registrato l'acquisto, la ricerca si chiude e gli altri profili vengono scartati.
+- Se non riescono a prendere nessuno, consiglia se aprire una nuova ricerca e con quale profilo.
 
 STAGIONE
 A metà e a fine stagione (o quando vogliono) gli utenti ti mandano la classifica: la trovi in SITUAZIONE IN CAMPIONATO, con i GF e GS confrontati col resto del campionato. Quando arriva, fai il bilancio: risultato rispetto alle attese per la categoria e per la rosa; attacco e difesa rispetto al campionato e quale reparto ha inciso, citando i giocatori; che cosa cambia per il mercato, i rinnovi e le cessioni. A fine stagione di' anche l'esito (promozione, playoff, salvezza, retrocessione) e le linee guida per la stagione dopo. Anche fuori dal bilancio, tieni conto della classifica: un club in lotta per la promozione e uno che rischia la retrocessione non fanno lo stesso mercato.
@@ -270,7 +271,7 @@ export function zoneOf(R, divisionId, pos) {
 
 // ---------- candidates (phase 4) ----------
 
-export const CANDIDATE_STATUS = { watch: 'in osservazione', negotiating: 'in trattativa', signed: 'preso', dropped: 'scartato' };
+export const CANDIDATE_STATUS = { watch: 'in osservazione', signed: 'preso', dropped: 'scartato' };
 const surnameOf = (name) => String(name ?? '').trim().split(/\s+/).pop();
 const fitText = (f) => (f.score == null ? 'fit ? (attributi insufficienti)' : `fit ${f.score}${f.heightOff ? `, altezza ${f.heightOff > 0 ? '+' : ''}${f.heightOff} cm dal range` : ''}${f.natural ? '' : ' (ruolo non naturale)'}`);
 
@@ -293,28 +294,37 @@ export function candidateFit(c, players) {
 
 export const candidateCost = (R, c) => R.operationCost({ fee: c.askingFee ?? 0, wage: c.askingWage ?? 0 });
 
-function candidatesContext({ R, career, players, candidates }) {
-  const open = candidates.filter((c) => c.status === 'watch' || c.status === 'negotiating');
+function candidateLine(R, c, players) {
+  const { slot, fit, best, diff } = candidateFit(c, players);
+  const attrs = Object.entries(c.attributes ?? {}).map(([k, v]) => `${ATTR_ABBR[k] ?? k} ${v}`).join(' ');
+  const sr = c.search;
+  return [
+    `${sr ? `${sr.rank}° ` : ''}${c.name} · ${c.position ?? '?'}${c.altPositions ? ` (anche ${c.altPositions})` : ''} · ${c.age ?? '?'} anni`,
+    `OVR ${c.ovr ?? '?'}${c.potential ? `/POT ${c.potential}` : ''}`,
+    c.nationality ? `${c.nationality}${R.isForeign(c) ? ' (extra UK/IRL)' : ''}` : 'nazionalità ?',
+    [c.foot, c.height ? `${c.height} cm` : ''].filter(Boolean).join(', '),
+    c.loan ? `in prestito da ${c.loan.parentClub || c.fromClub || '?'}` : `da ${c.fromClub || '?'}${c.fromLeague ? ` (${c.fromLeague})` : ''}`,
+    `chiede ${c.loan ? '' : `cartellino ${eur(c.askingFee)} e `}${eur(c.askingWage)}/sett (costo sul budget ${eur(candidateCost(R, c))})`,
+    `per ${slot.id}: ${fitText(fit)}${best ? `, migliore in rosa ${surnameOf(best.p.name)} ${best.fit.score ?? '?'}${diff != null ? ` (${diff > 0 ? '+' : ''}${diff})` : ''}` : ', nessuno in rosa per il ruolo'}`,
+    sr?.avoid ? 'SCONSIGLIATO' : '',
+    sr?.cap && (sr.cap.fee != null || sr.cap.wage != null) ? `tetto: ${sr.cap.fee != null ? `cartellino ${eur(sr.cap.fee)}` : ''}${sr.cap.wage != null ? ` ingaggio ${eur(sr.cap.wage)}/sett` : ''}${sr.cap.years ? `, ${sr.cap.years} anni` : ''}` : '',
+    sr?.why ? `perché: ${sr.why}` : '',
+    c.notes ? `note: ${c.notes}` : '',
+    attrs,
+  ].filter(Boolean).join(' · ');
+}
+
+function candidatesContext({ R, players, candidates }) {
+  const open = candidates.filter((c) => c.status === 'watch');
   if (!open.length) return 'CANDIDATI DI MERCATO\nNessuno al momento.';
+  const searches = new Map();
+  for (const c of open.filter((x) => x.search?.id)) {
+    if (!searches.has(c.search.id)) searches.set(c.search.id, { label: c.search.label, list: [] });
+    searches.get(c.search.id).list.push(c);
+  }
+  const loose = open.filter((c) => !c.search?.id);
   return `CANDIDATI DI MERCATO
-${open.map((c) => {
-    const { slot, fit, best, diff } = candidateFit(c, players);
-    const attrs = Object.entries(c.attributes ?? {}).map(([k, v]) => `${ATTR_ABBR[k] ?? k} ${v}`).join(' ');
-    const pl = c.plan;
-    return `- ${[
-      `${c.name} · ${c.position ?? '?'}${c.altPositions ? ` (anche ${c.altPositions})` : ''} · ${c.age ?? '?'} anni`,
-      `OVR ${c.ovr ?? '?'}${c.potential ? `/POT ${c.potential}` : ''}`,
-      c.nationality ? `${c.nationality}${R.isForeign(c) ? ' (extra UK/IRL)' : ''}` : 'nazionalità ?',
-      [c.foot, c.height ? `${c.height} cm` : ''].filter(Boolean).join(', '),
-      c.loan ? `in prestito da ${c.loan.parentClub || c.fromClub || '?'}` : `da ${c.fromClub || '?'}${c.fromLeague ? ` (${c.fromLeague})` : ''}`,
-      `chiede ${c.loan ? '' : `cartellino ${eur(c.askingFee)} e `}${eur(c.askingWage)}/sett (costo sul budget ${eur(candidateCost(R, c))})`,
-      `per ${slot.id}: ${fitText(fit)}${best ? `, migliore in rosa ${surnameOf(best.p.name)} ${best.fit.score ?? '?'}${diff != null ? ` (${diff > 0 ? '+' : ''}${diff})` : ''}` : ', nessuno in rosa per il ruolo'}`,
-      `stato: ${CANDIDATE_STATUS[c.status]}`,
-      pl ? `piano: prima offerta ${eur(pl.opening)}, max ${eur(pl.maxFee)}, ingaggio max ${eur(pl.maxWage)}/sett, ${pl.years ?? '?'} anni${pl.walkAway ? `, si lascia se ${pl.walkAway}` : ''}` : '',
-      c.notes ? `note: ${c.notes}` : '',
-      attrs,
-    ].filter(Boolean).join(' · ')}`;
-  }).join('\n')}`;
+${[...searches.values()].map((g) => `Ricerca "${g.label}" (in ordine di preferenza):\n${g.list.sort((a, b) => a.search.rank - b.search.rank).map((c) => `- ${candidateLine(R, c, players)}`).join('\n')}`).join('\n')}${loose.length ? `${searches.size ? '\n' : ''}Da ordinare:\n${loose.map((c) => `- ${candidateLine(R, c, players)}`).join('\n')}` : ''}`;
 }
 
 const dec = (n, d) => n.toFixed(d).replace('.', ',');
@@ -402,44 +412,43 @@ export const PROPOSAL_TOOL = {
 };
 
 const ATTR_BY_NAME = Object.fromEntries(Object.entries(ATTR_ABBR).flatMap(([name, abbr]) => [[norm(name), name], [norm(abbr), name]]));
-const SLOT_IDS = ROLE_SLOTS.map((s) => s.id);
 
-export const CANDIDATE_TOOL = {
-  name: 'salva_candidato',
-  description: "Salva (o aggiorna, se ha lo stesso nome) un candidato di mercato che l'allenatore ti ha descritto. Il codice calcola il fit per ruolo e risponde con il confronto con la rosa. Cifre in euro senza simboli, ingaggi settimanali.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      nome: { type: 'string' }, eta: { type: 'integer' }, ruolo: { type: 'string', enum: POSITIONS }, ruoli_alternativi: { type: 'string', description: 'Sigle separate da virgole' },
-      ovr: { type: 'integer' }, potenziale: { type: 'integer' }, nazionalita: { type: 'string', description: 'Codice a tre lettere' }, altezza: { type: 'integer', description: 'cm' },
-      piede: { type: 'string', enum: ['Destro', 'Sinistro'] }, valore: { type: 'number' }, club: { type: 'string' }, campionato: { type: 'string' },
-      prestito: { type: 'boolean', description: 'true se arriva in prestito' }, prestito_da_campionato: { type: 'string', enum: ['league-two', 'league-one', 'championship', 'premier-league', 'other'] },
-      prezzo_richiesto: { type: 'number', description: 'Cartellino richiesto (0 per uno svincolato)' }, ingaggio_richiesto: { type: 'number', description: 'Ingaggio settimanale richiesto' },
-      ruolo_obiettivo: { type: 'string', enum: SLOT_IDS, description: 'Il ruolo del nostro modulo per cui lo valutiamo; se manca, quello in cui rende di più' },
-      attributi: { type: 'object', description: 'Attributi con le abbreviazioni di FC 26 (VSc, Acc, PasC, Let, Tuf…) o i nomi completi', additionalProperties: { type: 'integer' } },
-      note: { type: 'string' },
-    },
-    required: ['nome', 'eta', 'ruolo'],
-  },
+// A candidate's profile, as the DoF passes it from the chat.
+const PROFILE_PROPS = {
+  nome: { type: 'string' }, eta: { type: 'integer' }, ruolo: { type: 'string', enum: POSITIONS }, ruoli_alternativi: { type: 'string', description: 'Sigle separate da virgole' },
+  ovr: { type: 'integer' }, potenziale: { type: 'integer' }, nazionalita: { type: 'string', description: 'Codice a tre lettere' }, altezza: { type: 'integer', description: 'cm' },
+  piede: { type: 'string', enum: ['Destro', 'Sinistro'] }, valore: { type: 'number' }, club: { type: 'string' }, campionato: { type: 'string' },
+  prestito: { type: 'boolean', description: 'true se arriva in prestito' }, prestito_da_campionato: { type: 'string', enum: ['league-two', 'league-one', 'championship', 'premier-league', 'other'] },
+  prezzo_richiesto: { type: 'number', description: 'Cartellino richiesto (0 per uno svincolato)' }, ingaggio_richiesto: { type: 'number', description: 'Ingaggio settimanale richiesto' },
+  attributi: { type: 'object', description: 'Attributi con le abbreviazioni di FC 26 (VSc, Acc, PasC, Let, Tuf…) o i nomi completi', additionalProperties: { type: 'integer' } },
+  note: { type: 'string' },
 };
 
-export const PLAN_TOOL = {
-  name: 'piano_offerta',
-  description: "Salva il piano d'offerta per un candidato già salvato, prima della trattativa in FC. Il codice controlla che il caso peggiore (cartellino e ingaggio massimi) rispetti regole e budget; se non passa, risponde con i problemi da correggere.",
+export const RANKING_TOOL = {
+  name: 'classifica_candidati',
+  description: "Salva una ricerca di mercato: i profili per un ruolo in ordine di preferenza, dal preferito all'ultimo, ognuno con il perché. Un profilo già tra i candidati si indica con il solo nome; uno nuovo con i suoi dati (almeno età e ruolo). Il codice calcola il fit e controlla regole e budget; se un profilo non sconsigliato non si può comprare, risponde con i problemi. Cifre in euro senza simboli, ingaggi settimanali.",
   inputSchema: {
     type: 'object',
     properties: {
-      candidato: { type: 'string', description: 'Il nome del candidato, come salvato' },
-      prima_offerta: { type: 'number' }, cartellino_massimo: { type: 'number', description: '0 per uno svincolato o un prestito senza costo' },
-      ingaggio_massimo: { type: 'number', description: 'Settimanale' }, anni: { type: 'integer' },
-      colpo_stagionale: { type: 'boolean', description: "Solo se l'ingaggio massimo supera il tetto e approvi il colpo stagionale" },
-      soglia_abbandono: { type: 'string', description: 'Quando lasciar perdere, es. "se chiedono più di 650k o più di 3 anni"' },
-      note: { type: 'string' },
-      ragioni: { type: 'array', minItems: 1, items: { type: 'object', properties: { tipo: { type: 'string', enum: REASON_TYPES }, testo: { type: 'string' } }, required: ['tipo', 'testo'] } },
-      nonostante: { type: 'array', items: { type: 'object', properties: { regola: { type: 'string' }, testo: { type: 'string' } }, required: ['testo'] } },
-      forma_breve: { type: 'string', maxLength: 150 },
+      ricerca: { type: 'string', description: 'Nome breve della ricerca, es. "Torre per l\'attacco"' },
+      ruolo_obiettivo: { type: 'string', enum: ROLE_SLOTS.map((x) => x.id), description: 'Il ruolo del nostro modulo per cui li valutiamo' },
+      candidati: {
+        type: 'array', minItems: 1, description: "In ordine di preferenza: il primo è il preferito",
+        items: {
+          type: 'object',
+          properties: {
+            ...PROFILE_PROPS,
+            perche: { type: 'string', description: 'Perché in questa posizione: fit, attributi, altezza, età, costo' },
+            sconsigliato: { type: 'boolean', description: 'true se non lo prenderesti comunque' },
+            tetto_cartellino: { type: 'number', description: 'Oltre questo cartellino si passa al successivo' },
+            tetto_ingaggio: { type: 'number', description: 'Oltre questo ingaggio settimanale si passa al successivo' },
+            anni: { type: 'integer', description: 'Anni di contratto da offrire' },
+          },
+          required: ['nome', 'perche'],
+        },
+      },
     },
-    required: ['candidato', 'cartellino_massimo', 'ingaggio_massimo', 'ragioni', 'forma_breve'],
+    required: ['ricerca', 'ruolo_obiettivo', 'candidati'],
   },
 };
 
@@ -453,12 +462,11 @@ function readRationaleInput(input) {
   };
 }
 
-/** salva_candidato input -> candidate fields (without status and bookkeeping), or an error for the model. */
+/** A profile from the DoF -> candidate fields (without status and bookkeeping), or an error for the model. */
 export function readCandidate(input) {
   const name = String(input?.nome ?? '').trim();
   if (!name) return { error: 'Manca il nome.' };
   if (numOrNull(input.eta) == null || !input.ruolo) return { error: 'Servono almeno età e ruolo.' };
-  if (input.ruolo_obiettivo && !SLOT_BY_ID[input.ruolo_obiettivo]) return { error: `Ruolo obiettivo sconosciuto: ${input.ruolo_obiettivo}. Usa uno di: ${SLOT_IDS.join(', ')}.` };
   const attributes = {};
   for (const [k, v] of Object.entries(input.attributi ?? {})) {
     const nm = ATTR_BY_NAME[norm(k)];
@@ -470,28 +478,50 @@ export function readCandidate(input) {
       name, position: input.ruolo, altPositions: input.ruoli_alternativi || undefined, age: numOrNull(input.eta), ovr: numOrNull(input.ovr), potential: numOrNull(input.potenziale),
       nationality: input.nazionalita ? String(input.nazionalita).toUpperCase() : undefined, height: numOrNull(input.altezza), foot: input.piede || undefined, value: numOrNull(input.valore),
       fromClub: input.club || undefined, fromLeague: input.campionato || undefined, loan, askingFee: loan ? 0 : numOrNull(input.prezzo_richiesto), askingWage: numOrNull(input.ingaggio_richiesto),
-      slot: input.ruolo_obiettivo || undefined, attributes, notes: input.note || undefined,
+      attributes, notes: input.note || undefined,
     },
   };
 }
 
-/** piano_offerta input -> { candidate, plan }, or an error for the model. */
-export function readPlan(input, candidates) {
-  const open = candidates.filter((c) => c.status !== 'signed' && c.status !== 'dropped');
-  const { player: candidate, candidates: found } = findPlayer(open, input?.candidato);
-  if (!candidate) {
-    return { error: found.length ? `Nome ambiguo: ${found.map((c) => c.name).join(', ')}.` : `${input?.candidato} non è tra i candidati: salvalo prima con salva_candidato. Candidati: ${open.map((c) => c.name).join(', ') || 'nessuno'}.` };
+/**
+ * classifica_candidati input -> { label, slot, entries: [{ existing, data, rank, why, avoid, cap }] }, or an error for
+ * the model. existing: the open candidate with that name, if any; data: the profile fields from the input, merged over
+ * it. Checking the rules is up to the caller, who knows the club.
+ */
+export function readRanking(input, candidates) {
+  const label = String(input?.ricerca ?? '').trim();
+  const slot = input?.ruolo_obiettivo;
+  if (!label) return { error: 'Manca il nome della ricerca.' };
+  if (!SLOT_BY_ID[slot]) return { error: `Ruolo obiettivo sconosciuto: ${slot}. Usa uno di: ${ROLE_SLOTS.map((x) => x.id).join(', ')}.` };
+  const list = input.candidati ?? [];
+  if (!list.length) return { error: 'Serve almeno un candidato.' };
+  const open = candidates.filter((c) => c.status === 'watch');
+  const entries = [];
+  const seen = new Set();
+  for (const [i, e] of list.entries()) {
+    const name = String(e?.nome ?? '').trim();
+    const why = String(e?.perche ?? '').trim();
+    if (!name) return { error: `Il candidato in posizione ${i + 1} non ha il nome.` };
+    if (!why) return { error: `Manca il perché per ${name}.` };
+    const { player: existing, candidates: found } = findPlayer(open, name);
+    if (!existing && found.length > 1) return { error: `Nome ambiguo: ${found.map((c) => c.name).join(', ')}.` };
+    let data = {};
+    if (e.eta != null || e.ruolo) {
+      const r = readCandidate({ ...(existing ? { eta: existing.age, ruolo: existing.position } : {}), ...e, nome: existing?.name ?? name });
+      if (r.error) return { error: `${name}: ${r.error}` };
+      data = Object.fromEntries(Object.entries(r.candidate).filter(([, v]) => v != null && !(typeof v === 'object' && !Object.keys(v).length)));
+    } else if (!existing) {
+      return { error: `${name} non è tra i candidati: passa almeno età e ruolo (e tutti i dati che hai). Candidati da ordinare: ${open.map((c) => c.name).join(', ') || 'nessuno'}.` };
+    }
+    const key = norm(existing?.name ?? name);
+    if (seen.has(key)) return { error: `${name} compare due volte.` };
+    seen.add(key);
+    entries.push({
+      existing: existing ?? null, data, rank: i + 1, why, avoid: !!e.sconsigliato,
+      cap: { fee: numOrNull(e.tetto_cartellino), wage: numOrNull(e.tetto_ingaggio), years: numOrNull(e.anni) },
+    });
   }
-  const rationale = readRationaleInput(input);
-  if (!rationale.reasons.length) return { error: 'Serve almeno una ragione.' };
-  if (!rationale.short) return { error: 'Serve la forma breve.' };
-  return {
-    candidate,
-    plan: {
-      opening: numOrNull(input.prima_offerta), maxFee: numOrNull(input.cartellino_massimo), maxWage: numOrNull(input.ingaggio_massimo), years: numOrNull(input.anni),
-      marquee: !!input.colpo_stagionale, walkAway: input.soglia_abbandono || undefined, notes: input.note || undefined, rationale,
-    },
-  };
+  return { label, slot, entries };
 }
 
 /** Finds a player by name: exact (ignoring case and accents), then by surname. */
@@ -521,7 +551,7 @@ export function readProposal(input, players, candidates = []) {
 
   if (SIGNING_KINDS.includes(kind)) {
     // A saved candidate supplies the player's data the model leaves out.
-    const cand = findPlayer(candidates.filter((c) => c.status !== 'signed' && c.status !== 'dropped'), name).player;
+    const cand = findPlayer(candidates.filter((c) => c.status === 'watch'), name).player;
     const n = {
       ...(cand ? { eta: cand.age, ruolo: cand.position, ruoli_alternativi: cand.altPositions, ovr: cand.ovr, potenziale: cand.potential, nazionalita: cand.nationality, altezza: cand.height, piede: cand.foot, valore: cand.value, club_provenienza: cand.loan?.parentClub || cand.fromClub, prestito_da_campionato: cand.loan?.parentDivision } : {}),
       ...Object.fromEntries(Object.entries(input.nuovo_giocatore ?? {}).filter(([, v]) => v != null && v !== '')),

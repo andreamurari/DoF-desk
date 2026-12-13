@@ -238,21 +238,6 @@ export function createRules(rulebook) {
    * rationale.against = [{ text, rule? }], where rule names the warning it answers.
    * Returns the warnings with no matching justification (empty = fully justified).
    */
-  /**
-   * An offer plan before negotiating in the game: the worst case (max fee, max wage) must already pass every signing
-   * rule, and the opening bid cannot exceed the max fee.
-   */
-  function validateOfferPlan(state, { player, opening, maxFee, maxWage, years, marquee = false }) {
-    const v = [];
-    if (maxFee == null) v.push(err('plan.maxFee', 'Manca il cartellino massimo (0 per uno svincolato).'));
-    if (maxWage == null) v.push(err('plan.maxWage', "Manca l'ingaggio massimo."));
-    if (opening != null && maxFee != null && opening > maxFee) {
-      v.push(err('plan.opening', `La prima offerta (${eur(opening)}) supera il cartellino massimo (${eur(maxFee)}).`, { opening, maxFee }));
-    }
-    if (!player.loan && years == null) v.push(err('contract.missing', 'Indica gli anni di contratto.'));
-    return merge(result(v), validateSigning(state, { player, fee: maxFee ?? 0, wage: maxWage ?? 0, years: player.loan ? null : years, marquee }));
-  }
-
   function missingJustifications(res, rationale) {
     const answered = new Set((rationale?.against ?? []).map((a) => a.rule).filter(Boolean));
     return res.violations.filter((v) => v.severity === 'warning' && !answered.has(v.rule));
@@ -377,7 +362,6 @@ export function createRules(rulebook) {
     validateOvr,
     validateSquad,
     validateSigning,
-    validateOfferPlan,
     missingJustifications,
     squadProfile,
     validateYouthSale,

@@ -126,7 +126,7 @@ describe('league table', () => {
 });
 
 describe('market: role fit, candidates, offer plans', () => {
-  const { fitFor, bestSlot, squadByRole, SLOT_BY_ID, readCandidate, readPlan, readProposal, buildPrompt } = dof;
+  const { fitFor, bestSlot, squadByRole, SLOT_BY_ID, readCandidate, readRanking, readProposal, buildPrompt } = dof;
   const striker = { name: 'Tom Invented', position: 'ATT', age: 24, height: 189, attributes: { Forza: 80, Elevazione: 78, 'Precisione di testa': 76, Finalizzazione: 70, 'Velocità scatto': 60, Resistenza: 70, 'Posizionamento in attacco': 72 } };
 
   test('fit: weighted key attributes, height and role penalties', () => {
@@ -149,26 +149,32 @@ describe('market: role fit, candidates, offer plans', () => {
     assert.deepEqual(rows.find((r) => r.slot.id === 'POR').players, []);
   });
 
-  test('candidates: attribute abbreviations, loans, bad role', () => {
+  test('candidates: attribute abbreviations, loans', () => {
     const r = readCandidate({ nome: 'Tom Invented', eta: 24, ruolo: 'ATT', altezza: 189, attributi: { For: 80, Ele: 78, 'precisione di testa': 76, xyz: 3 }, prezzo_richiesto: 400000, ingaggio_richiesto: 3000 });
     assert.deepEqual(r.candidate.attributes, { Forza: 80, Elevazione: 78, 'Precisione di testa': 76 });
     assert.equal(r.candidate.askingFee, 400000);
     assert.equal(readCandidate({ nome: 'X', eta: 20, ruolo: 'DC', prestito: true, club: 'Big FC', prezzo_richiesto: 100 }).candidate.askingFee, 0);
-    assert.match(readCandidate({ nome: 'X', eta: 20, ruolo: 'DC', ruolo_obiettivo: 'LIBERO' }).error, /Ruolo obiettivo/);
     assert.match(readCandidate({ nome: 'X' }).error, /età e ruolo/);
   });
 
-  test('offer plan: needs a saved open candidate and reasons', () => {
-    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'watch' }, { id: 'c2', name: 'Old Gone', status: 'dropped' }];
-    const ok = readPlan({ candidato: 'Invented', prima_offerta: 300000, cartellino_massimo: 450000, ingaggio_massimo: 3500, anni: 3, ragioni: [{ tipo: 'fit', testo: 'Torre vera' }], forma_breve: 'Torre per il 5-3-2' }, cands);
-    assert.equal(ok.candidate.id, 'c1');
-    assert.equal(ok.plan.maxFee, 450000);
-    assert.match(readPlan({ candidato: 'Old Gone', cartellino_massimo: 1, ingaggio_massimo: 1, ragioni: [{ tipo: 'fit', testo: 'x' }], forma_breve: 'x' }, cands).error, /non è tra i candidati/);
-    assert.match(readPlan({ candidato: 'Tom Invented', cartellino_massimo: 1, ingaggio_massimo: 1, ragioni: [], forma_breve: 'x' }, cands).error, /ragione/);
+  test('ranking: saved candidates by name, new ones with their data, in order', () => {
+    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'watch', age: 24, position: 'ATT' }, { id: 'c2', name: 'Old Gone', status: 'dropped', age: 30, position: 'ATT' }];
+    const r = readRanking({ ricerca: 'Torre', ruolo_obiettivo: 'ATT-D', candidati: [
+      { nome: 'Invented', perche: 'Tes 76', tetto_cartellino: 450000 },
+      { nome: 'New Guy', eta: 21, ruolo: 'ST', altezza: 188, attributi: { For: 70 }, perche: 'giovane', sconsigliato: true },
+    ] }, cands);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.entries.map((e) => [e.rank, e.existing?.id ?? null, e.avoid]), [[1, 'c1', false], [2, null, true]]);
+    assert.equal(r.entries[0].cap.fee, 450000);
+    assert.deepEqual(r.entries[1].data.attributes, { Forza: 70 });
+    assert.match(readRanking({ ricerca: 'T', ruolo_obiettivo: 'ATT-D', candidati: [{ nome: 'Old Gone', perche: 'x' }] }, cands).error, /non è tra i candidati/);
+    assert.match(readRanking({ ricerca: 'T', ruolo_obiettivo: 'ATT-D', candidati: [{ nome: 'Tom Invented' }] }, cands).error, /perché/);
+    assert.match(readRanking({ ricerca: 'T', ruolo_obiettivo: 'LIBERO', candidati: [{ nome: 'Tom Invented', perche: 'x' }] }, cands).error, /Ruolo obiettivo/);
+    assert.match(readRanking({ ricerca: 'T', ruolo_obiettivo: 'ATT-D', candidati: [{ nome: 'Tom Invented', perche: 'x' }, { nome: 'Invented', perche: 'y' }] }, cands).error, /due volte/);
   });
 
   test('a signing proposal takes the saved candidate data', () => {
-    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'negotiating', age: 24, position: 'ATT', nationality: 'NED', height: 189, ovr: 66, attributes: { Forza: 80 } }];
+    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'watch', age: 24, position: 'ATT', nationality: 'NED', height: 189, ovr: 66, attributes: { Forza: 80 } }];
     const r = readProposal({ tipo: 'acquisto', giocatore: 'Tom Invented', cartellino: 420000, ingaggio: 3400, anni: 3, ragioni: [{ tipo: 'fit', testo: 'Torre' }], forma_breve: 'Torre' }, [], cands);
     assert.equal(r.error, undefined);
     assert.equal(r.proposal.candidateId, 'c1');
@@ -178,10 +184,11 @@ describe('market: role fit, candidates, offer plans', () => {
 
   test('the prompt lists squad by role and open candidates with fit and cost', () => {
     const career = { club: 'Invented Town', division: 'league-one', season: { number: 1, year: 2026 }, window: { label: 'Mercato estivo', budgetRemaining: 1000000 } };
-    const prompt = buildPrompt({ R, career, players: [{ ...striker, name: 'Our Nine', status: 'active', height: 186, wage: 2000 }], candidates: [{ ...striker, status: 'watch', askingFee: 400000, askingWage: 3000, nationality: 'ENG' }, { name: 'Dropped Guy', age: 20, position: 'DC', status: 'dropped' }], events: [], reports: [], history: [], message: { text: 'ciao', author: 'A' } });
+    const prompt = buildPrompt({ R, career, players: [{ ...striker, name: 'Our Nine', status: 'active', height: 186, wage: 2000 }], candidates: [{ ...striker, status: 'watch', askingFee: 400000, askingWage: 3000, nationality: 'ENG', search: { id: 's1', label: 'Torre', rank: 1, why: 'Tes 76' } }, { name: 'Dropped Guy', age: 20, position: 'DC', status: 'dropped' }], events: [], reports: [], history: [], message: { text: 'ciao', author: 'A' } });
     assert.match(prompt, /ROSA PER RUOLO/);
     assert.match(prompt, /ATT-D, ATT destro · torre \(186-192 cm\): Nine \d+/);
-    assert.match(prompt, /Tom Invented · ATT · 24 anni/);
+    assert.match(prompt, /Ricerca "Torre" \(in ordine di preferenza\):\n- 1° Tom Invented · ATT · 24 anni/);
+    assert.match(prompt, /perché: Tes 76/);
     assert.match(prompt, /costo sul budget €556\.000/);
     assert.match(prompt, /migliore in rosa Nine/);
     assert.doesNotMatch(prompt, /Dropped Guy/);

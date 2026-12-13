@@ -38,3 +38,11 @@ An optional `PlayStyles` column (also `Stili di gioco`) holds the player's PlayS
 ## Market profiles
 
 "Importa profili" in the Mercato section takes the same columns, plus `Club`, `Campionato` and `Prezzo` (the fee the selling club asks). `Ingaggio` is the wage the player asks.
+
+## From photos
+
+Both import dialogs (squad and market profiles) can read FC screenshots or photos of the screen directly: pick the
+images and press "Leggi le foto". They go to Claude on the viewer's own account, with the same instructions given for
+ChatGPT, and the CSV it writes lands in the text box, where the usual preview is the check before importing. More
+photos than one call accepts are read in turns; rows of the same player (list, profile, attributes) are merged into
+one, the first value read winning. The artifact declares `sample` with `images: true` for this.

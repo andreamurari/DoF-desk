@@ -51,6 +51,15 @@
   window.__prompts = [];
   const sample = async (input, opts = {}) => {
     window.__prompts.push(input);
+    if (opts.images?.length) {
+      // Reading screenshots: one row per image, named after the file; every other call also reads the height.
+      window.__photoCalls = (window.__photoCalls ?? 0) + 1;
+      const h = window.__photoCalls % 2 === 0 ? '181' : '';
+      const csv = ['Nome;Ruolo;Età;OVR;Altezza', ...[...opts.images].map((f) => `${f.name.replace(/\.\w+$/, '')};ATT;25;70;${h}`)].join('\n');
+      const text = 'Ecco il CSV:\n```csv\n' + csv + '\n```';
+      opts.onText?.({ text, delta: text });
+      return { text, truncated: false };
+    }
     const msg = String(input).split('NUOVO MESSAGGIO\n').pop();
     if (msg.includes('ERRORE')) throw { code: 'rate_limited', message: 'mock' };
     let text = `Risposta di prova: prompt di ${String(input).length} caratteri.`;
@@ -66,5 +75,6 @@
     }
     return { text, truncated: false };
   };
+  sample.limits = async () => ({ maxPromptBytes: 262144, images: { maxCount: 2, maxInputBytes: 20e6, mediaTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] }, tools: { maxCount: 16 } });
   window.claude = { use: async (name) => ({ db, user, sample })[name] ?? null };
 })();

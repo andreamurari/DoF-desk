@@ -1136,7 +1136,8 @@ Regole:
 
 function candidateImportForm() {
   const existing = new Map(S.candidates.filter((c) => c.status !== 'signed').map((c) => [norm(c.name), c]));
-  openDialog(`${head('Importa profili', 'Da un CSV, anche preparato da ChatGPT dalle schermate dei giocatori. Poi il DS li mette in ordine.')}
+  openDialog(`${head('Importa profili', 'Dalle foto delle schede dei giocatori o da un CSV. Poi il DS li mette in ordine.')}
+    ${photoBlock()}
     <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
     <label for="t-text">Oppure incolla le righe<textarea id="t-text" rows="6" placeholder="${esc(CAND_TEMPLATE)}"></textarea></label>
     <p class="note" style="margin:0">Colonne in più rispetto alla rosa: Club, Campionato, Prezzo (quanto chiede il club). Ingaggio = quello richiesto. Gli attributi con le abbreviazioni di FC 26 servono per il fit.</p>
@@ -1173,6 +1174,7 @@ function candidateImportForm() {
     $('#t-text').value = await file.text();
     onInput?.($('#f'));
   });
+  wirePhotoReader(CAND_GPT);
 }
 
 async function setCandidateStatus(id, status) {
@@ -2046,9 +2048,109 @@ async function copyText(text, okMsg) {
   try { await navigator.clipboard.writeText(text); toast(okMsg); } catch { toast('Copia non riuscita: seleziona il testo e copialo a mano.'); }
 }
 
+// ---------- reading FC screenshots ----------
+// The photos go to Claude (on the viewer's account) with the same instructions given for ChatGPT; the CSV it writes
+// lands in the dialog's text box, so the usual preview is the check. More photos than one call takes are read in
+// turns, and the rows of the same player are merged.
+
+function photoBlock() {
+  return `<div id="t-photo" hidden>
+    <label for="t-photos">Foto o screenshot delle schermate di FC<input type="file" id="t-photos" accept="image/jpeg,image/png,image/webp,image/gif" multiple></label>
+    <div class="row" style="align-items:center"><button type="button" id="t-read" disabled>Leggi le foto</button><span class="note" id="t-photo-note" style="flex:1 1 16em">Claude legge le schermate (lista, scheda, attributi) e scrive il CSV qui sotto.</span></div>
+  </div>`;
+}
+
+function wirePhotoReader(instructions) {
+  const box = $('#t-photo');
+  if (!box || !S.sample?.limits) return;
+  S.sample.limits().then((l) => {
+    if (!l?.images || !document.contains(box)) return;
+    S.photoMax = l.images.maxCount;
+    if (l.images.mediaTypes?.length) $('#t-photos').accept = l.images.mediaTypes.join(',');
+    box.hidden = false;
+  }, () => {});
+  const btn = $('#t-read');
+  const note = $('#t-photo-note');
+  const idle = () => {
+    const n = $('#t-photos').files?.length ?? 0;
+    btn.textContent = n ? `Leggi ${n} foto` : 'Leggi le foto';
+    btn.disabled = !n || readOnly();
+  };
+  let ctl = null;
+  $('#t-photos').addEventListener('change', idle);
+  btn.addEventListener('click', async () => {
+    if (ctl) { ctl.abort(); return; }
+    const files = [...($('#t-photos').files ?? [])];
+    if (!files.length) return;
+    const max = Math.max(1, S.photoMax || 5);
+    ctl = new AbortController();
+    btn.textContent = 'Ferma';
+    let csv = val('t-text').trim();
+    try {
+      for (let i = 0; i < files.length; i += max) {
+        const chunk = files.slice(i, i + max);
+        note.textContent = files.length > max ? `Leggo le foto ${i + 1}-${i + chunk.length} di ${files.length}…` : 'Leggo le foto…';
+        const { text } = await S.sample(`${instructions}
+
+Le immagini allegate sono ${chunk.length}: foto dello schermo o screenshot. Lo stesso giocatore può comparire in più immagini (lista della rosa, scheda, attributi): unisci tutto in una sola riga per giocatore. Rispondi solo con il CSV.`, { images: chunk, signal: ctl.signal, modelTier: 'default' });
+        csv = mergeCSV(csv, csvFromReply(text));
+        $('#t-text').value = csv;
+        onInput?.($('#f'));
+      }
+      const rows = Math.max(0, splitCSV(csv).length - 1);
+      note.textContent = `Fatto: ${plural(rows, 'riga', 'righe')} nel CSV. Controlla l'anteprima: un numero letto male da una foto falsa i calcoli.`;
+    } catch (e) {
+      note.textContent = {
+        cancelled: 'Lettura fermata: quello che era già stato letto resta qui sotto.',
+        image_rejected: 'Una foto non è stata accettata (formato o dimensioni): prova con un\'altra.',
+        rate_limited: 'Troppe richieste, o limite di utilizzo raggiunto: riprova più tardi.',
+        refused: 'Claude non ha letto queste foto: prova con altre schermate.',
+        not_granted: 'Claude non è autorizzato su questa pagina.',
+        images_unavailable: 'In questa vista non si possono mandare immagini.',
+      }[e?.code] ?? 'Lettura non riuscita: riprova.';
+    } finally {
+      ctl = null;
+      idle();
+    }
+  });
+}
+
+// Claude's answer may wrap the CSV in a code block or add a sentence: keep the CSV lines only.
+function csvFromReply(text) {
+  const fence = String(text ?? '').match(/```[a-z]*\s*\n([\s\S]*?)```/i);
+  return (fence ? fence[1] : String(text ?? '')).split(/\r?\n/).filter((l) => l.includes(';')).join('\n');
+}
+
+// Two CSVs with a header into one: the union of the columns, one row per player (the first value read wins).
+function mergeCSV(a, b) {
+  const A = splitCSV(a);
+  const B = splitCSV(b);
+  if (!A.length) return b;
+  if (!B.length) return a;
+  const cols = [...A[0]];
+  for (const h of B[0]) if (!cols.some((c) => norm(c) === norm(h))) cols.push(h);
+  const nameCol = cols.findIndex((c) => HEADERS.name.includes(norm(c)));
+  const rows = [];
+  const byName = new Map();
+  for (const [head, ...body] of [A, B]) {
+    const at = head.map((h) => cols.findIndex((c) => norm(c) === norm(h)));
+    for (const r of body) {
+      const row = cols.map(() => '');
+      r.forEach((v, i) => { if (at[i] >= 0) row[at[i]] = v; });
+      const key = nameCol >= 0 ? norm(row[nameCol]) : '';
+      const old = key && byName.get(key);
+      if (old) row.forEach((v, i) => { if (v && !old[i]) old[i] = v; });
+      else { rows.push(row); if (key) byName.set(key, row); }
+    }
+  }
+  const cell = (v) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+  return [cols, ...rows].map((r) => r.map(cell).join(';')).join('\n');
+}
+
 function importForm() {
   const existing = new Map(active().map((p) => [norm(p.name), p]));
-  openDialog(`${head('Importa la rosa', 'Da un file CSV, o incollando righe copiate da un foglio di calcolo.')}
+  openDialog(`${head('Importa la rosa', 'Dalle foto delle schermate di FC, da un file CSV o incollando righe copiate da un foglio di calcolo.')}
+    ${photoBlock()}
     <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
     <label for="t-text">Oppure incolla le righe<textarea id="t-text" rows="7" placeholder="${esc(CSV_TEMPLATE)}"></textarea></label>
     <p class="note" style="margin:0">Separatore: punto e virgola, virgola o tabulazione. Con l'intestazione l'ordine delle colonne è libero e le colonne con il nome di un attributo (es. Passaggio corto) finiscono nella scheda. Ruoli anche in inglese (CB, ST…).</p>
@@ -2108,6 +2210,7 @@ function importForm() {
     $('#t-text').value = await file.text();
     onInput?.($('#f'));
   });
+  wirePhotoReader(GPT_PROMPT);
 }
 
 // ---------- events ----------

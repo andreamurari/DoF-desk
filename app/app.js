@@ -717,6 +717,8 @@ function readPlayer() {
 function squadForm(p) {
   const isNew = !p;
   openDialog(`${head(isNew ? 'Giocatore già in rosa' : p.name, isNew ? 'Per i giocatori che hai già: senza controlli di mercato e senza motivazione.' : 'Scheda del giocatore')}
+    ${p && !Object.keys(p.attributes ?? {}).length ? '<p class="down" style="margin:0">Mancano gli attributi: senza quelli non c\'è fit e il campo non lo considera. Compilali dalle foto qui sotto.</p>' : ''}
+    ${photoBlock('Compila dalle foto', 'Le schermate del giocatore (scheda e attributi): Claude compila i campi qui sotto, poi salvi.')}
     ${playerFields(p ?? {}, 'squad')}
     ${p ? historyBlock(p) : ''}
     <div class="foot">
@@ -734,6 +736,7 @@ function squadForm(p) {
       if (ok) closeDialog();
     }
   });
+  wirePhotoReader(SIGNING_PHOTOS(), 1, fillPlayerFromCSV);
 }
 
 // ---------- verdicts: the same checks for forms, the DoF's proposals and their confirmation ----------
@@ -800,7 +803,7 @@ function signingForm(prefill = null, proposalId = null) {
   wirePhotoReader(SIGNING_PHOTOS(), 1, fillPlayerFromCSV);
 }
 
-const SIGNING_PHOTOS = () => `Dalle immagini che ti mando (foto o screenshot di EA SPORTS FC 26) estrai i dati di UN SOLO giocatore, appena acquistato, e restituiscimi SOLO un CSV di due righe (intestazione e giocatore), senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
+const SIGNING_PHOTOS = () => `Dalle immagini che ti mando (foto o screenshot di EA SPORTS FC 26) estrai i dati di UN SOLO giocatore e restituiscimi SOLO un CSV di due righe (intestazione e una sola riga per il giocatore, con i dati di tutte le foto insieme), senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
 Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;PlayStyles;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
 Regole:
 ${PHOTO_COMMON}
@@ -810,8 +813,11 @@ ${MARKET_SCREENS}`;
 
 // Fills the signing form from what the photos say; the fields the photos do not show stay as they are.
 function fillPlayerFromCSV(csv) {
-  const p = parseTable(csv)[0];
-  if (!p) return 'Nelle foto non ho trovato un giocatore: prova con la scheda Attributi.';
+  const rows = parseTable(csv);
+  if (!rows.length) return 'Nelle foto non ho trovato un giocatore: prova con la scheda Attributi.';
+  // The photos are of one player: rows the names did not join (one per screen) are the same player.
+  const p = rows.reduce((acc, r) => ({ ...r, ...dropBlank(acc), attributes: { ...r.attributes, ...acc.attributes }, faces: acc.faces ?? r.faces, stats: acc.stats ?? r.stats }), { attributes: {} });
+  if (rows.length > 1) p.name = rows.map((r) => r.name).filter(Boolean).sort((x, y) => y.length - x.length)[0] ?? p.name;
   const set = (id, v) => { if (v != null && v !== '' && $(`#${id}`)) $(`#${id}`).value = v; };
   set('p-name', p.name); set('p-alt', p.altPositions); set('p-age', p.age); set('p-nat', p.nationality);
   set('p-ovr', p.ovr); set('p-pot', p.potential); set('p-h', p.height); set('p-foot', p.foot);
@@ -822,9 +828,13 @@ function fillPlayerFromCSV(csv) {
     $('#attrs').innerHTML = Object.entries({ ...had, ...p.attributes }).filter(([k, v]) => k && v != null).map(([k, v]) => attrLine(k, v)).join('');
   }
   onInput?.($('#f'));
+  if (!Object.keys(p.attributes ?? {}).length) return `Compilato: ${p.name}, ma senza attributi: senza quelli non c'è fit. Aggiungi la foto con gli attributi (Piani di crescita, oppure Tecnica, Fisico e Mentale) e rileggi.`;
   const chk = readingCheck(p);
-  return chk.warn ? `Compilato: ${p.name}. Da ricontrollare: ${chk.html.replace(/<[^>]+>/g, '')}.` : `Compilato: ${p.name}. Controlla i campi; costo, ingaggio e anni li metti tu.`;
+  const tail = $('#o-kind') ? 'Costo, ingaggio e anni li metti tu.' : 'Controlla e salva.';
+  return chk.warn ? `Compilato: ${p.name}. Da ricontrollare: ${chk.html.replace(/<[^>]+>/g, '')}.` : `Compilato: ${p.name}, ${Object.keys(p.attributes).length} attributi. ${tail}`;
 }
+
+const dropBlank = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== '' && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) && !(Array.isArray(v) && !v.length)));
 
 function readOp() {
   return { kind: val('o-kind'), fee: num(val('o-fee')) ?? 0, years: num(val('o-years')), marquee: $('#o-marquee').checked };
@@ -839,6 +849,7 @@ function signingChecks(p, op) {
   const extra = [];
   if (op.kind === 'promotion' && p.age != null) extra.push(...R.validatePromotion({ age: p.age }).violations);
   if (!p.loan && op.years == null) extra.push({ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di contratto.' });
+  if (p.wage == null) extra.push({ rule: 'wage.missing', severity: 'error', message: "Indica l'ingaggio settimanale: senza, il costo sul budget non torna." });
   return [res, extra];
 }
 
@@ -2357,15 +2368,14 @@ function csvFromReply(text) {
 
 // Two CSVs with a header into one: the union of the columns, one row per player (the first value read wins).
 function mergeCSV(a, b) {
-  const A = splitCSV(a);
-  const B = splitCSV(b);
-  if (!A.length) return b;
-  if (!B.length) return a;
-  const cols = [...A[0]];
-  for (const h of B[0]) if (!cols.some((c) => norm(c) === norm(h))) cols.push(h);
+  const parts = [splitCSV(a), splitCSV(b)].filter((t) => t.length);
+  if (!parts.length) return '';
+  const cols = [...parts[0][0]];
+  for (const t of parts.slice(1)) for (const h of t[0]) if (!cols.some((c) => norm(c) === norm(h))) cols.push(h);
   const nameCol = cols.findIndex((c) => HEADERS.name.includes(norm(c)));
   const rows = [];
-  for (const [head, ...body] of [A, B]) {
+  // Every row goes through the merge, those of one answer too: Claude may write one row per screen of a player.
+  for (const [head, ...body] of parts) {
     const at = head.map((h) => cols.findIndex((c) => norm(c) === norm(h)));
     for (const r of body) {
       const row = cols.map(() => '');

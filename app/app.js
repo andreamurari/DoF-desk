@@ -403,6 +403,7 @@ const SQUAD_SORT = {
   ovr: { label: 'OVR', dir: -1, cmp: (a, b) => (a.ovr ?? 0) - (b.ovr ?? 0) },
   pot: { label: 'Potenziale', dir: -1, cmp: (a, b) => (a.potential ?? 0) - (b.potential ?? 0) },
   fit: { label: 'Fit', dir: -1, cmp: (a, b) => (bestSlot(a).score ?? -1) - (bestSlot(b).score ?? -1) },
+  value: { label: 'Valore', dir: -1, cmp: (a, b) => (a.value ?? 0) - (b.value ?? 0) },
   wage: { label: 'Ingaggio', dir: -1, cmp: (a, b) => (a.wage ?? 0) - (b.wage ?? 0) },
   contract: { label: 'Contratto', dir: 1, cmp: (a, b) => (a.contractUntil ?? 9999) - (b.contractUntil ?? 9999) },
 };
@@ -442,6 +443,7 @@ function squadHTML() {
       <td class="num">${esc(p.age)}</td>
       <td class="num">${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td>
       <td class="num">${fitCell(p)}</td>
+      <td class="num">${p.value != null ? money(p.value) : '–'}</td>
       <td class="num">${money(p.wage)}</td>
       <td class="num">${esc(p.contractUntil ?? (p.loan ? 'prestito' : '–'))}</td>
       <td><span class="why${why ? '' : ' none'}">${why ? esc(why) : 'già in rosa, senza motivazione'}</span></td>
@@ -462,7 +464,7 @@ function squadHTML() {
     </div>
     ${act.length
       ? `<label class="sort-mobile">Ordina per<select id="squad-sort">${Object.entries(SQUAD_SORT).map(([k, x]) => `<option value="${k}"${st.key === k ? ' selected' : ''}>${esc(x.label)}</option>`).join('')}</select></label>
-        <div class="scroll"><table class="stack"><thead><tr>${sortHead('name')}${sortHead('role')}${sortHead('age')}${sortHead('ovr', 'OVR / POT')}${sortHead('fit')}${sortHead('wage')}${sortHead('contract')}<th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="scroll"><table class="stack"><thead><tr>${sortHead('name')}${sortHead('role')}${sortHead('age')}${sortHead('ovr', 'OVR / POT')}${sortHead('fit')}${sortHead('value')}${sortHead('wage')}${sortHead('contract')}<th>Motivazione</th></tr></thead><tbody>${rows}</tbody></table></div>
          <p class="note" style="margin-top:8px">Tocca un giocatore per vederne la scheda, correggerla o prendere una decisione: rinnovo, cessione, svincolo, prestito.</p>`
       : `<div class="empty"><h3>La rosa è vuota</h3><p>Inserisci i giocatori che hai oggi: "Importa CSV" accetta un file CSV o righe copiate da un foglio, anche con gli attributi. Il CSV si può far preparare a ChatGPT dalle schermate di FC: nella finestra di import trovi le istruzioni da copiare. Gli acquisti fatti da qui in poi passano da "Nuovo acquisto", con i controlli e la motivazione.</p></div>`}
     ${out.length ? `<details><summary>Usciti e in prestito altrove (${out.length})</summary><ul class="log">${outRows}</ul></details>` : ''}

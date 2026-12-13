@@ -1837,6 +1837,7 @@ function dofSkeleton() {
     <p class="note" id="dof-note"></p>
     <div class="props" id="dof-props"></div>
     <details id="dof-notes-box"><summary id="dof-notes-sum">Taccuino del DS</summary><div id="dof-notes"></div></details>
+    <details id="dof-chat-box"><summary id="dof-chat-sum">Chat con il DS</summary>
     <div class="chat" id="dof-msgs" aria-live="polite"></div>
     <form id="dof-form" class="dof-form">
       <label for="dof-text">Scrivi al DS<textarea id="dof-text" rows="3" placeholder="Es. rinnoviamo Griffiths per 3 anni a 3.500 · ho trovato un DC: 24 anni, 68 OVR, 186 cm, €600k, €2.000 a settimana"></textarea></label>
@@ -1844,7 +1845,8 @@ function dofSkeleton() {
         <span class="note">Le decisioni che prendete col DS arrivano come proposte da confermare.</span>
         <div class="row"><button type="button" id="dof-stop" data-act="dof-stop" hidden>Interrompi</button><button type="submit" class="main" id="dof-send">Invia</button></div>
       </div>
-    </form>`;
+    </form>
+    </details>`;
 }
 
 const nameOf = (uid) => (uid === S.uid ? 'tu' : S.names[uid] || 'un membro');
@@ -1929,7 +1931,15 @@ function proposalCard(pr) {
 function renderDof() {
   const box = $('#v-dof');
   if (!box) return;
-  if (!box.firstChild) box.innerHTML = dofSkeleton();
+  if (!box.firstChild) {
+    box.innerHTML = dofSkeleton();
+    const chat = $('#dof-chat-box');
+    chat.open = localStorage.getItem('dof.chatOpen') === '1';
+    chat.addEventListener('toggle', () => {
+      localStorage.setItem('dof.chatOpen', chat.open ? '1' : '0');
+      if (chat.open) { const list = $('#dof-msgs'); list.scrollTop = list.scrollHeight; }
+    });
+  }
   const note = S.sample === undefined ? 'Collegamento al DS…'
     : S.sample === null ? 'Il DS non è disponibile in questa vista: apri la pagina su claude.ai con il tuo account.'
     : S.dof.denied ? 'Il DS non è autorizzato: consenti a questa pagina di usare Claude quando te lo chiede, poi riprova.'
@@ -1940,6 +1950,8 @@ function renderDof() {
   $('#dof-props').innerHTML = pending.length ? `<h3 style="margin:0">Proposte da confermare (${pending.length})</h3>${pending.map(proposalCard).join('')}` : '';
   renderNotes();
   renderChat();
+  const n = S.chat.length;
+  $('#dof-chat-sum').textContent = `Chat con il DS (${n ? `${n} ${n === 1 ? 'messaggio' : 'messaggi'}` : 'vuota'})${S.dof.busy ? ' · sta scrivendo…' : ''}`;
   $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
   $('#dof-stop').hidden = !S.dof.busy;
   for (const b of $$('[data-act=dof-quick]')) b.disabled = S.dof.busy || !S.sample || readOnly();
@@ -2007,6 +2019,7 @@ async function sendToDof(text, { shown } = {}) {
   S.dof.pendingText = display;
   S.dof.abort = new AbortController();
   $('#dof-text').value = '';
+  $('#dof-chat-box').open = true;
   renderDof();
   const created = [];
   const noted = [];

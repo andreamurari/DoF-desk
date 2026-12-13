@@ -97,6 +97,22 @@ export function createRules(rulebook) {
     );
   }
 
+  // ---------- Single budget: fees and wages ----------
+
+  /** What an operation takes from the budget: the fee plus one year of the wage change. Negative = money back. */
+  function operationCost({ fee = 0, wage = 0, oldWage = 0 }) {
+    return fee + (wage - oldWage) * g.budget.wageWeeksCharged;
+  }
+
+  function validateBudget({ fee = 0, wage = 0, oldWage = 0 }, state) {
+    const left = state.window?.budgetRemaining;
+    const cost = operationCost({ fee, wage, oldWage });
+    if (left == null || cost <= 0 || cost <= left) return result([]);
+    const yearly = (wage - oldWage) * g.budget.wageWeeksCharged;
+    const parts = [fee ? `cartellino ${eur(fee)}` : '', yearly ? `${oldWage ? 'aumento' : 'ingaggio'} annuo ${eur(yearly)}` : ''].filter(Boolean).join(' + ');
+    return result([err('budget.cost', `Il costo dell'operazione (${parts}${fee && yearly ? ` = ${eur(cost)}` : ''}) supera il budget residuo (${eur(left)}).`, { fee, wage, oldWage, cost, left })]);
+  }
+
   // ---------- Loans (incoming) ----------
 
   function validateLoanIn(player, state) {
@@ -202,7 +218,7 @@ export function createRules(rulebook) {
     const { player, fee = 0, wage = 0, years, marquee = false } = signing;
     const checks = [
       validateWage({ wage }, state, { marquee }),
-      validateFee({ fee }, state),
+      g.budget?.single ? validateBudget({ fee, wage }, state) : validateFee({ fee }, state),
       validateForeigner(player, state),
       validateOvr(player, state.division),
     ];
@@ -339,6 +355,8 @@ export function createRules(rulebook) {
     highestWage,
     validateWage,
     validateFee,
+    operationCost,
+    validateBudget,
     validateLoanIn,
     validateForeigner,
     validateOvr,

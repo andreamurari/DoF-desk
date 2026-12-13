@@ -205,6 +205,8 @@ function divName(id) {
 function safeDivision(c) {
   return R.rulebook.divisions[c?.division] ? c.division : 'league-one';
 }
+const WEEKS = () => R.rulebook.general.budget.wageWeeksCharged;
+const costLine = (cost) => (cost > 0 ? `Toglie dal budget ${money(cost)}` : cost < 0 ? `Rimette nel budget ${money(-cost)}` : 'Nessun effetto sul budget');
 const seasonLabel = (y) => (y ? `${y}/${String(Number(y) + 1).slice(2)}` : '');
 const active = () => S.players.filter((p) => (p.status ?? 'active') === 'active');
 const byRole = (a, b) => (POS_ORDER[a.position] ?? 99) - (POS_ORDER[b.position] ?? 99) || (b.ovr ?? 0) - (a.ovr ?? 0);
@@ -217,7 +219,7 @@ function clubState(players = active()) {
     players,
     window: { foreignersSigned: c.window?.foreignersSigned ?? 0, budgetRemaining: c.window?.budgetRemaining ?? null },
     season: { marqueeUsed: c.season?.marqueeUsed ?? 0 },
-    wageBudget: c.wageBudget ?? null,
+    wageBudget: null, // one budget for fees and wages (rulebook general.budget)
   };
 }
 
@@ -279,8 +281,8 @@ function deskHTML() {
   const lim = R.division(div).foreignersPerWindow;
   const w = c.window ?? {};
   const figs = [
-    [money(w.budgetRemaining), `budget trasferimenti residuo, su ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
-    [money(bill), c.wageBudget ? `monte ingaggi a settimana, su ${money(c.wageBudget)}` : 'monte ingaggi a settimana', c.wageBudget && bill > c.wageBudget ? 'bad' : ''],
+    [money(w.budgetRemaining), `budget residuo (cartellini e ingaggi), su ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
+    [money(bill), `monte ingaggi a settimana (${money(bill * WEEKS())} all'anno)`, ''],
     [top ? money(top * g.wageCap.multipleOfHighestWage) : '–', top ? `tetto ingaggi: ${g.wageCap.multipleOfHighestWage}× il più alto (${money(top)})` : 'tetto ingaggi: serve almeno un ingaggio', ''],
     [String(act.length), `giocatori in rosa (${g.squad.minSize}–${g.squad.maxSize} a fine finestra)`, act.length < g.squad.minSize || act.length > g.squad.maxSize ? 'warn' : ''],
     [String(prof.young.count), `under 21 (indicazione: almeno ${prof.young.indicativeMin})`, prof.young.count < prof.young.indicativeMin ? 'warn' : ''],
@@ -435,9 +437,8 @@ function careerForm(c) {
       ${select('c-win', 'Finestra di mercato', [['Mercato estivo', 'Mercato estivo'], ['Mercato invernale', 'Mercato invernale']], WINDOW_IT[d.window?.label] ?? d.window?.label)}
     </div>
     <div class="grid">
-      ${field('c-budget', 'Budget trasferimenti (€)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
+      ${field('c-budget', 'Budget della finestra, cartellini e ingaggi (€)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
       ${isNew ? '' : field('c-left', 'Budget residuo (€)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
-      ${field('c-wages', 'Budget ingaggi a settimana (€)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
       ${field('c-slots', 'Slot preparatori', d.coachSlots, 'type="number" min="0" inputmode="numeric"')}
       ${isNew ? '' : field('c-foreign', 'Stranieri presi in questa finestra', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
       ${isNew ? '' : field('c-marquee', 'Colpi stagionali usati', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
@@ -447,7 +448,7 @@ function careerForm(c) {
     if (!val('c-club') || num(val('c-budget')) == null) { toast('Servono almeno il nome del club e il budget trasferimenti.'); return; }
     const data = {
       club: val('c-club'), division: val('c-div'), formation: val('c-form'),
-      wageBudget: num(val('c-wages')), coachSlots: num(val('c-slots')),
+      wageBudget: null, coachSlots: num(val('c-slots')),
     };
     if (isNew) {
       const budget = num(val('c-budget'));
@@ -598,10 +599,15 @@ function signingForm() {
       <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="o-marquee" style="width:22px;min-height:22px"> Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS</label>
     </fieldset>
     ${playerFields({}, 'signing')}
-    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
+    <fieldset><legend>Controlli</legend><p class="note" id="cost" style="margin:0"></p><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
     <div class="foot"><span class="note">Gli acquisti con un vincolo violato non si registrano.</span><button type="submit" class="main"${dis()}>Registra l'acquisto</button></div>`,
-  saveSigning, (f) => showChecks(...signingCheck()));
+  saveSigning, () => {
+    const op = readOp();
+    const wage = num(val('p-wage')) ?? 0;
+    $('#cost').textContent = `${costLine(R.operationCost({ fee: op.fee, wage }))}: cartellino ${money(op.fee)} + un anno di ingaggio ${money(wage * WEEKS())} (${money(wage)} × ${WEEKS()}).`;
+    showChecks(...signingCheck());
+  });
 }
 
 function readOp() {
@@ -637,6 +643,7 @@ async function saveSigning() {
   const top = R.highestWage(active());
   const usedMarquee = op.marquee && top > 0 && (p.wage ?? 0) > top * R.rulebook.general.wageCap.multipleOfHighestWage;
   const foreign = op.kind !== 'promotion' && R.isForeign(p);
+  const cost = R.operationCost({ fee: op.fee, wage: p.wage ?? 0 });
   const now = Date.now();
   const rationale = { kind: op.kind, at: now, by: S.uid, ...rat };
   const doc = {
@@ -648,10 +655,10 @@ async function saveSigning() {
   const ok = await run(async () => {
     const ref = await S.db.collection(`careers/${S.careerId}/players`).add(clean(doc));
     await S.db.doc(`careers/${S.careerId}`).update({
-      window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - op.fee, foreignersSigned: (c.window?.foreignersSigned ?? 0) + (foreign ? 1 : 0) },
+      window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost, foreignersSigned: (c.window?.foreignersSigned ?? 0) + (foreign ? 1 : 0) },
       season: { marqueeUsed: (c.season?.marqueeUsed ?? 0) + (usedMarquee ? 1 : 0) },
     });
-    await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee });
+    await addEvent({ type: 'signing', kind: op.kind, playerId: ref.id, playerName: p.name, short: rat.short, fee: op.fee, cost });
   }, `${p.name}: acquisto registrato.`);
   if (ok) closeDialog();
 }
@@ -678,21 +685,40 @@ function decisionForm(p) {
         <div data-for="renewal">${field('d-years', 'Anni di rinnovo', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
         <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (€)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
         <div data-for="sale">${field('d-fee', 'Incasso (€)', '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="release">${field('d-relcost', 'Costo dello svincolo (€)', '', 'type="number" min="0" inputmode="numeric"')}</div>
         <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
         <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', '')}</div>
       </div>
     </fieldset>
-    <fieldset><legend>Controlli</legend><ul class="checks" id="checks"></ul></fieldset>
+    <fieldset><legend>Controlli</legend><p class="note" id="cost" style="margin:0"></p><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
     <p class="note" style="margin:0">Se c'erano motivazioni, di' anche se le ragioni originali valgono ancora.</p>
     <div class="foot"><span></span><button type="submit" class="main"${dis()}>Registra la decisione</button></div>`,
-  () => saveDecision(p), () => { toggleKind(); showChecks(decisionCheck(p)); });
+  () => saveDecision(p), () => {
+    toggleKind();
+    const d = decisionMoney(p);
+    const cost = R.operationCost(d);
+    const why = { renewal: `differenza di ingaggio ${money(d.wage - d.oldWage)} a settimana × ${WEEKS()}`, sale: `incasso ${money(-d.fee)} + un anno di ingaggio liberato ${money(d.oldWage * WEEKS())}`, release: `un anno di ingaggio liberato ${money(d.oldWage * WEEKS())}${d.fee ? ` − costo dello svincolo ${money(d.fee)}` : ''}`, loanOut: "il prestito non cambia il budget" }[val('d-kind')];
+    $('#cost').textContent = `${costLine(cost)}: ${why}.`;
+    showChecks(decisionCheck(p));
+  });
   dlg.dataset.player = p.name;
 }
 
 function toggleKind() {
   const k = val('d-kind');
   for (const el of $$('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(k);
+}
+
+// What a decision moves in the single budget, as { fee, wage, oldWage } for R.operationCost.
+function decisionMoney(p) {
+  const old = p.wage ?? 0;
+  switch (val('d-kind')) {
+    case 'renewal': return { fee: 0, wage: num(val('d-wage')) ?? old, oldWage: old };
+    case 'sale': return { fee: -(num(val('d-fee')) ?? 0), wage: 0, oldWage: old };
+    case 'release': return { fee: num(val('d-relcost')) ?? 0, wage: 0, oldWage: old };
+    default: return { fee: 0, wage: 0, oldWage: 0 };
+  }
 }
 
 function decisionCheck(p) {
@@ -703,10 +729,12 @@ function decisionCheck(p) {
     const v = [
       ...(years == null ? [{ rule: 'contract.missing', severity: 'error', message: 'Indica gli anni di rinnovo.' }] : R.validateContract({ age: p.age, years }).violations),
       ...R.validateWage({ wage: num(val('d-wage')) ?? p.wage ?? 0 }, clubState(others)).violations,
+      ...R.validateBudget(decisionMoney(p), clubState()).violations,
     ];
     return { ok: !v.some((x) => x.severity === 'error'), violations: v };
   }
   if (k === 'sale') return R.validateYouthSale({ age: p.age, sellOnPercent: num(val('d-sellon')) });
+  if (k === 'release') return R.validateBudget(decisionMoney(p), clubState());
   return { ok: true, violations: [] };
 }
 
@@ -726,16 +754,17 @@ async function saveDecision(p) {
   const ref = S.db.doc(`careers/${S.careerId}/players/${p.id}`);
   let patch;
   let fee = 0;
+  const cost = R.operationCost(decisionMoney(p));
   if (k === 'renewal') {
     patch = { wage: num(val('d-wage')) ?? p.wage, contractUntil: (c.season?.year ?? new Date().getFullYear()) + num(val('d-years')), rationales };
   } else {
     fee = k === 'sale' ? num(val('d-fee')) ?? 0 : 0;
-    patch = { status: k === 'loanOut' ? 'loanedOut' : 'out', exit: { kind: k, fee, sellOn: num(val('d-sellon')), club: val('d-club') || undefined, window: c.window?.label, season: c.season?.number, at: now }, rationales };
+    patch = { status: k === 'loanOut' ? 'loanedOut' : 'out', exit: { kind: k, fee, releaseCost: k === 'release' ? num(val('d-relcost')) : undefined, sellOn: num(val('d-sellon')), club: val('d-club') || undefined, window: c.window?.label, season: c.season?.number, at: now }, rationales };
   }
   const ok = await run(async () => {
     await ref.update(clean(patch));
-    if (fee) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) + fee } });
-    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee });
+    if (cost) await S.db.doc(`careers/${S.careerId}`).update({ window: { budgetRemaining: (c.window?.budgetRemaining ?? 0) - cost } });
+    await addEvent({ type: 'decision', kind: k, playerId: p.id, playerName: p.name, short: rat.short, fee, cost });
   }, `${p.name}: decisione registrata (${KIND[k].toLowerCase()}).`);
   if (ok) closeDialog();
 }

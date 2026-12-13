@@ -167,10 +167,11 @@ describe('signing', () => {
       years: 3,
     });
     assert.equal(r.ok, false);
-    assert.deepEqual(rules(r).sort(), ['budget.fee', 'contract.length', 'foreigners.window', 'ovr.cap', 'squad.size', 'wage.cap'].sort());
+    assert.deepEqual(rules(r).sort(), ['budget.cost', 'contract.length', 'foreigners.window', 'ovr.cap', 'squad.size', 'wage.cap'].sort());
   });
   test('a clean signing passes', () => {
-    const small = { ...state, players: state.players.slice(0, 24) };
+    // fee 200k + wage 8k a week for a year (416k) = 616k
+    const small = { ...state, players: state.players.slice(0, 24), window: { ...state.window, budgetRemaining: 616000 } };
     const r = R.validateSigning(small, { player: player(24, { ovr: 68 }), fee: 200000, wage: 8000, years: 3 });
     assert.deepEqual(r.violations, []);
   });
@@ -178,6 +179,21 @@ describe('signing', () => {
     const small = { ...state, players: state.players.slice(0, 24) };
     const r = R.validateSigning(small, { player: player(20, { loan: { parentClub: 'X', parentDivision: 'championship' } }), wage: 3000, years: 9 });
     assert.equal(r.ok, true);
+  });
+});
+
+describe('single budget: fees and wages', () => {
+  const state = { division: 'league-one', players: [], window: { budgetRemaining: 616000 } };
+  test('an operation costs the fee plus a year of the wage change', () => {
+    assert.equal(R.operationCost({ fee: 200000, wage: 8000 }), 616000);
+    assert.equal(R.operationCost({ wage: 3000, oldWage: 2000 }), 52000);
+    assert.equal(R.operationCost({ fee: -500000, wage: 0, oldWage: 4000 }), -708000);
+  });
+  test('the budget blocks what it cannot pay', () => {
+    assert.equal(R.validateBudget({ fee: 200000, wage: 8000 }, state).ok, true);
+    assert.deepEqual(rules(R.validateBudget({ fee: 200001, wage: 8000 }, state)), ['budget.cost']);
+    assert.deepEqual(rules(R.validateBudget({ wage: 20000, oldWage: 8000 }, state)), ['budget.cost']);
+    assert.equal(R.validateBudget({ wage: 5000, oldWage: 8000 }, { ...state, window: { budgetRemaining: 0 } }).ok, true);
   });
 });
 

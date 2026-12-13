@@ -4,7 +4,7 @@
 
 The DoF should reason like a real sporting director, not apply quotas mechanically: with money to spend and a young prospect who can grow, it can go for an under 23; with little money and a need for experience, for an over 28 — whatever the indicative numbers say. But if everything were flexible the career would stop being hardcore, so rules come in three tiers:
 
-1. **Fixed — the code blocks** (severity `error`). Constraints a real DoF is subject to, not choices: transfer budget and wage bill; wage cap (2× the highest earner, except the season's marquee signing); loans (max 5, max 2 from the same club); foreigners per window (work permits); **contract length by age**; academy rules (95 filter, promotion from 17); staff limits; squad size **at window close**.
+1. **Fixed — the code blocks** (severity `error`). Constraints a real DoF is subject to, not choices: the window's budget, one pot for fees and wages (see below); wage cap (2× the highest earner, except the season's marquee signing); loans (max 5, max 2 from the same club); foreigners per window (work permits); **contract length by age**; academy rules (95 filter, promotion from 17); staff limits; squad size **at window close**.
 2. **Indicative — the code flags, the DoF decides** (severity `warning`). Squad quotas (under 21 / over 28), OVR cap, squad size during the window, youth sell-on percentage. The DoF may go against them, but every warning it overrides must be justified in the decision's rationale (`against`, with the rule it answers); `missingJustifications()` checks this. Safety net: at window close, a quota below half its minimum (e.g. no under 21 at all) is a **strong** warning the DoF must justify in the window summary.
 3. **Strategy — the DoF's judgment**, not checked. The code feeds it the data a real DoF would weigh: budget compared with the division, the squad's age profile (`squadProfile()`), uncovered roles, and the rationales of the players already in the squad.
 
@@ -42,3 +42,16 @@ Defaults where the prompt gives a range; change them in `src/rules/rulebook.json
 
 - **Players must be invited as Contributors, not Viewers.** The phase 0 test showed that a Viewer cannot write to the database, not even to their own private space, whatever the rules say (2026-12-12).
 - **One artifact per group.** A career can be shared by several players. Database rules work by role, not by person, so each group gets its own copy of the artifact; careers live in the shared area (`careers/...`), not in private user spaces (2026-12-12).
+
+## One budget for fees and wages
+
+As in the group's game, transfers and wages share **one budget per window** (decided 2026-12-13). Every operation is charged as its fee plus **one year of the wage change** (weekly wage × 52, `general.budget.wageWeeksCharged` in the rulebook):
+
+- signing (transfer, free agent, loan, academy promotion): fee + wage × 52;
+- renewal: (new wage − old wage) × 52, so a pay cut gives money back;
+- sale: the fee and one year of the freed wage come back;
+- release: one year of the freed wage comes back, minus the release cost;
+- loan out and return: no effect.
+
+An operation that costs more than what is left is blocked (`budget.cost`, fixed). There is no separate weekly wage budget; the wage cap (2× the highest earner) still applies.
+

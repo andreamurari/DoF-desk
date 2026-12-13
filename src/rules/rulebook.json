@@ -19,6 +19,11 @@
         { "maxAge": null, "years": 1 }
       ]
     },
+    "budget": {
+      "single": true,
+      "wageWeeksCharged": 52,
+      "note": "Transfers and wages share one budget: an operation costs its fee plus one year of the wage change (weekly wage x 52)."
+    },
     "wageCap": {
       "multipleOfHighestWage": 2,
       "marqueeOverridePerSeason": 1

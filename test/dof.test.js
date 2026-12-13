@@ -194,3 +194,22 @@ describe('market: role fit, candidates, offer plans', () => {
     assert.doesNotMatch(prompt, /Dropped Guy/);
   });
 });
+
+describe('PlayStyles', () => {
+  test('parsed as written, PlayStyle+ marked with +, no duplicates', () => {
+    assert.deepEqual(dof.parsePlayStyles('Rapido+, Contrasto; PS+ Anticipo, Tiro di potenza (+), rapido+, '), ['Rapido+', 'Contrasto', 'Anticipo+', 'Tiro di potenza+']);
+    assert.deepEqual(dof.parsePlayStyles(['Bruiser', ' Quick Step+ ']), ['Bruiser', 'Quick Step+']);
+    assert.deepEqual(dof.parsePlayStyles(''), []);
+  });
+  test('profiles carry them to the prompt and to a signing proposal', () => {
+    const r = dof.readCandidate({ nome: 'P S', eta: 22, ruolo: 'DC', playstyles: ['Anticipo+', 'Contrasto'] });
+    assert.deepEqual(r.candidate.playStyles, ['Anticipo+', 'Contrasto']);
+    const cands = [{ id: 'c1', name: 'P S', status: 'watch', age: 22, position: 'DC', playStyles: ['Anticipo+'] }];
+    const pr = readProposal({ tipo: 'acquisto', giocatore: 'P S', cartellino: 1000, ingaggio: 500, anni: 2, ragioni: [{ tipo: 'fit', testo: 'x' }], forma_breve: 'x' }, [], cands);
+    assert.deepEqual(pr.proposal.player.playStyles, ['Anticipo+']);
+    const career = { club: 'Invented Town', division: 'league-one', season: { number: 1, year: 2026 }, window: { label: 'Mercato estivo', budgetRemaining: 1000000 } };
+    const prompt = buildPrompt({ R, career, players: [{ name: 'Our Guy', position: 'DC', age: 25, status: 'active', playStyles: ['Contrasto+'] }], candidates: cands, events: [], reports: [], history: [], message: { text: 'x', author: 'A' } });
+    assert.match(prompt, /Our Guy[^\n]*PlayStyles: Contrasto\+/);
+    assert.match(prompt, /P S[^\n]*PlayStyles: Anticipo\+/);
+  });
+});

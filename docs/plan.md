@@ -144,9 +144,9 @@ How the group works the market: for a role they get 4-5 profiles, the DoF ranks 
 - The outcome: the coach tells the DoF who was bought and for how much; the DoF proposes the signing (taking the profile's data), one click records it, the search closes and the other profiles are dropped. Without the chat: "Preso: registra l'acquisto" on the profile, prefilled with the cap and the DoF's reason. "Non preso nessuno" closes a search without a signing.
 - Window close: squad checks at close (24–26 blocks), summary (budget, signings, exits, renewals, wage bill) saved in `careers/{id}/windows`, next window opened with its budget and the foreign-signings counter reset; optional review by the DoF.
 
-**Still open:**
+- PlayStyles on squad players and profiles (form, CSV column `PlayStyles`, chat), kept as the game writes them, a PlayStyle+ with a trailing "+". They are not in the computed fit: names change with the game's language, so matching them in code would be fragile. The DoF weighs them against the role and cites them in its reasons.
 
-- PlayStyles on profiles (and in the fit, if they matter for a role).
+**Still open:** nothing for now; next is phase 3's "paste a conversation" or phase 6's season rollover.
 - Dropped: a step-by-step offer plan and negotiation log, since the group negotiates in FC and brings only the outcome.
 
 ## Phase 5 — Ongoing management

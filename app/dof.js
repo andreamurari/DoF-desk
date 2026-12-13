@@ -31,6 +31,31 @@ export const DEFAULT_IDENTITY = `5-3-2 contenimento, stile contropiede, linea di
 - ATT destro, torre (gioco largo): fisico ma mobile: forza e gioco aereo, ma anche gamba per attaccare la profondità verso la bandierina e liberare gli inserimenti. 186-192 cm.
 Piani di crescita: under 21 sempre "Bilanciato"; dai 22 anni piano mirato sul ruolo che occupano nel modulo.`;
 
+// ---------- PlayStyles ----------
+
+/**
+ * PlayStyles as the game shows them, kept as written (Italian or English): a list or a text separated by commas or
+ * semicolons. A PlayStyle+ keeps its "+"; "PS+ X" and "X (+)" become "X+". Duplicates (ignoring case) are dropped.
+ */
+export function parsePlayStyles(v) {
+  const list = Array.isArray(v) ? v : String(v ?? '').split(/[,;|\n]+/);
+  const out = [];
+  const seen = new Set();
+  for (const raw of list) {
+    let t = String(raw ?? '').trim().replace(/\s+/g, ' ');
+    if (!t) continue;
+    const plus = /^ps\s*\+\s*/i.test(t) || /\(\+\)$/.test(t) || /\+$/.test(t);
+    t = t.replace(/^ps\s*\+?\s*/i, '').replace(/\s*\(\+\)$/, '').replace(/\s*\+$/, '').trim();
+    if (!t) continue;
+    const name = plus ? `${t}+` : t;
+    if (seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    out.push(name);
+  }
+  return out;
+}
+const psText = (p) => (p.playStyles?.length ? `PlayStyles: ${p.playStyles.join(', ')}` : '');
+
 // ---------- role fit (phase 4) ----------
 
 // The eleven roles of the 5-3-2 "contenimento" (DEFAULT_IDENTITY): who can play them, height range, key attributes
@@ -141,6 +166,7 @@ ${career.identity || DEFAULT_IDENTITY}
 MERCATO
 - Come funziona: per un ruolo l'allenatore ti passa 4-5 profili (in chat, oppure già importati tra i candidati). Tu li metti in ordine di preferenza con classifica_candidati: una sola chiamata per la ricerca, con tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi.
 - Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno una penalità per altezza fuori range e per ruolo non naturale. Lo trovi accanto a ogni candidato e, per la rosa, in ROSA PER RUOLO. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
+- PlayStyles: li trovi accanto ai giocatori e ai profili (un PlayStyle+ finisce con +). Il fit del codice non li conta: valutali tu rispetto al ruolo e all'identità tattica (per esempio, per la torre contano quelli aerei e di forza, per i braccetti quelli di velocità e anticipo) e citali nel perché quando spostano la classifica. Un PlayStyle+ utile al ruolo vale qualche punto di fit; uno che non serve al ruolo non vale nulla.
 - Se ha senso, dai a un profilo un tetto (cartellino e ingaggio oltre i quali si passa al successivo). Segna "sconsigliato" chi non prenderesti comunque: resta in fondo. Il codice controlla ogni profilo non sconsigliato sulle regole fisse e sul budget, al prezzo richiesto o al tetto: se uno non si può comprare, la classifica torna indietro con il motivo.
 - La trattativa la fanno in FC senza di te: scendono nella lista e prendono il primo che riescono. In chat ti portano solo l'esito (chi hanno preso, cartellino, ingaggio, anni). Non chiedere i passaggi della trattativa. Con l'esito proponi subito l'acquisto con proponi_decisione e le cifre reali: le ragioni partono da quelle della classifica; se hanno preso il 2° o il 3°, di' cosa cambia rispetto al preferito. Registrato l'acquisto, la ricerca si chiude e gli altri profili vengono scartati.
 - Se non riescono a prendere nessuno, consiglia se aprire una nuova ricerca e con quale profilo.
@@ -167,6 +193,7 @@ function playerLine(R, p) {
     `${eur(p.wage)}/sett`,
     p.loan ? `in prestito da ${p.loan.parentClub || '?'}` : `contratto fino al ${p.contractUntil ?? '?'}`,
     p.value ? `valore ${eur(p.value)}` : '',
+    psText(p),
     attrs,
     last ? `ultima motivazione (${KIND_IT[last.kind] ?? last.kind}): ${last.short}` : '',
   ].filter(Boolean).join(' · ');
@@ -310,6 +337,7 @@ function candidateLine(R, c, players) {
     sr?.cap && (sr.cap.fee != null || sr.cap.wage != null) ? `tetto: ${sr.cap.fee != null ? `cartellino ${eur(sr.cap.fee)}` : ''}${sr.cap.wage != null ? ` ingaggio ${eur(sr.cap.wage)}/sett` : ''}${sr.cap.years ? `, ${sr.cap.years} anni` : ''}` : '',
     sr?.why ? `perché: ${sr.why}` : '',
     c.notes ? `note: ${c.notes}` : '',
+    psText(c),
     attrs,
   ].filter(Boolean).join(' · ');
 }
@@ -421,6 +449,7 @@ const PROFILE_PROPS = {
   prestito: { type: 'boolean', description: 'true se arriva in prestito' }, prestito_da_campionato: { type: 'string', enum: ['league-two', 'league-one', 'championship', 'premier-league', 'other'] },
   prezzo_richiesto: { type: 'number', description: 'Cartellino richiesto (0 per uno svincolato)' }, ingaggio_richiesto: { type: 'number', description: 'Ingaggio settimanale richiesto' },
   attributi: { type: 'object', description: 'Attributi con le abbreviazioni di FC 26 (VSc, Acc, PasC, Let, Tuf…) o i nomi completi', additionalProperties: { type: 'integer' } },
+  playstyles: { type: 'array', items: { type: 'string' }, description: 'PlayStyles come li mostra il gioco; un PlayStyle+ con il + finale (es. "Rapido+")' },
   note: { type: 'string' },
 };
 
@@ -478,7 +507,7 @@ export function readCandidate(input) {
       name, position: input.ruolo, altPositions: input.ruoli_alternativi || undefined, age: numOrNull(input.eta), ovr: numOrNull(input.ovr), potential: numOrNull(input.potenziale),
       nationality: input.nazionalita ? String(input.nazionalita).toUpperCase() : undefined, height: numOrNull(input.altezza), foot: input.piede || undefined, value: numOrNull(input.valore),
       fromClub: input.club || undefined, fromLeague: input.campionato || undefined, loan, askingFee: loan ? 0 : numOrNull(input.prezzo_richiesto), askingWage: numOrNull(input.ingaggio_richiesto),
-      attributes, notes: input.note || undefined,
+      attributes, playStyles: input.playstyles ? parsePlayStyles(input.playstyles) : undefined, notes: input.note || undefined,
     },
   };
 }
@@ -562,7 +591,7 @@ export function readProposal(input, players, candidates = []) {
     const player = {
       name, position: n.ruolo, altPositions: n.ruoli_alternativi || undefined, age: num(n.eta), nationality: n.nazionalita ? String(n.nazionalita).toUpperCase() : undefined,
       ovr: num(n.ovr), potential: num(n.potenziale), height: num(n.altezza), foot: n.piede || undefined, wage: num(input.ingaggio) ?? 0, value: num(n.valore),
-      fromClub: n.club_provenienza || undefined, loan, attributes: cand?.attributes ?? {},
+      fromClub: n.club_provenienza || undefined, loan, attributes: cand?.attributes ?? {}, playStyles: cand?.playStyles,
     };
     if (!loan && num(input.anni) == null) return { error: 'Servono gli anni di contratto.' };
     return { proposal: { kind, playerName: cand?.name ?? name, candidateId: cand?.id, player: cand ? { ...player, name: cand.name } : player, op: { kind, fee: num(input.cartellino) ?? 0, years: num(input.anni), marquee: !!input.colpo_stagionale }, rationale } };

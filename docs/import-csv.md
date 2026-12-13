@@ -30,3 +30,11 @@ Players already in the squad are matched by name. With **Aggiorna i giocatori gi
 ## From screenshots with ChatGPT
 
 Copy the instructions from the import window (**Copia le istruzioni per ChatGPT**), paste them into ChatGPT together with the FC 26 screenshots, and import the CSV it returns. Always check the preview: one misread OVR skews every calculation.
+
+## PlayStyles
+
+An optional `PlayStyles` column (also `Stili di gioco`) holds the player's PlayStyles as the game shows them, separated by commas: `Colpo di testa+, Rapido`. A PlayStyle+ ends with `+`; `PS+ Rapido` and `Rapido (+)` are read the same way.
+
+## Market profiles
+
+"Importa profili" in the Mercato section takes the same columns, plus `Club`, `Campionato` and `Prezzo` (the fee the selling club asks). `Ingaggio` is the wage the player asks.

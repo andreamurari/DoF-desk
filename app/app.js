@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, CANDIDATE_STATUS, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, CANDIDATE_STATUS, parsePlayStyles, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -590,6 +590,7 @@ function playerFields(p = {}, mode) {
       ${field('p-value', 'Valore di mercato (€)', p.value, 'type="number" min="0" inputmode="numeric"')}
       ${mode === 'signing' ? '' : field('p-until', 'Contratto fino al', p.contractUntil, 'type="number" min="2000" max="2100" inputmode="numeric"')}
     </div>
+    <label for="p-ps">PlayStyles<input id="p-ps" value="${esc((p.playStyles ?? []).join(', '))}" placeholder="separati da virgole, PlayStyle+ con il + finale (es. Rapido+, Contrasto)" autocomplete="off"></label>
     <datalist id="nat-list">${NATIONS.map((n) => `<option value="${n}">`).join('')}</datalist>
     <fieldset><legend>Prestito</legend>
       <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="p-loan" style="width:22px;min-height:22px"${p.loan ? ' checked' : ''}> In prestito da un altro club</label>
@@ -610,7 +611,7 @@ function readPlayer() {
     name: val('p-name'), position: val('p-pos'), altPositions: val('p-alt'), age: num(val('p-age')),
     nationality: val('p-nat').toUpperCase(), ovr: num(val('p-ovr')), potential: num(val('p-pot')),
     height: num(val('p-h')), foot: val('p-foot'), wage: num(val('p-wage')), value: num(val('p-value')),
-    contractUntil: $('#p-until') ? num(val('p-until')) : undefined, loan, attributes,
+    contractUntil: $('#p-until') ? num(val('p-until')) : undefined, loan, attributes, playStyles: parsePlayStyles(val('p-ps')),
   };
 }
 
@@ -897,7 +898,7 @@ function candidateRow(x, ranked) {
   const sr = x.search;
   return `<tr data-act="cand" data-id="${esc(x.id)}" tabindex="0"${sr?.avoid ? ' style="opacity:.6"' : ''}>
     ${ranked ? `<td class="num"><b>${esc(sr?.rank ?? '')}°</b></td>` : ''}
-    <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}${sr?.avoid ? '<span class="tag">sconsigliato</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}</span>${ranked && sr?.why ? `<br><span class="note">${esc(sr.why)}</span>` : ''}</td>
+    <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}${sr?.avoid ? '<span class="tag">sconsigliato</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}${x.playStyles?.length ? ` · ${esc(x.playStyles.join(', '))}` : ''}</span>${ranked && sr?.why ? `<br><span class="note">${esc(sr.why)}</span>` : ''}</td>
     <td class="num">${esc(x.age ?? '–')}</td>
     <td class="num">${esc(x.ovr ?? '–')}${x.potential ? ` / ${esc(x.potential)}` : ''}</td>
     <td class="num"><b>${fit.score ?? '–'}</b>${diff != null ? ` <span class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff}</span>` : ''}</td>
@@ -972,6 +973,7 @@ function candidateCard(x) {
       <div class="scroll"><table><thead><tr><th>Attributo chiave</th><th>Peso</th><th>Valore</th></tr></thead><tbody>${Object.entries(slot.weights).map(([k, w]) => `<tr><td>${esc(k)}</td><td class="num">×${w}</td><td class="num">${a[k] ?? '–'}</td></tr>`).join('')}</tbody></table></div>
       <p class="note" style="margin:0">Altezza: ${x.height ? `${esc(x.height)} cm` : 'non indicata'} (range ${slot.height[0]}-${slot.height[1]})${fit.natural ? '' : fit.inRole ? ' · ruolo alternativo, −2' : ' · non gioca in questo ruolo, −8'}.${others.length ? ` Altri ruoli: ${others.map((f) => `${f.slot} ${f.score}`).join(', ')}.` : ''}</p>
     </fieldset>
+    <p style="margin:0"><span class="note">PlayStyles</span><br>${x.playStyles?.length ? x.playStyles.map((t) => `<span class="tag" style="margin:0 6px 0 0">${esc(t)}</span>`).join('') : '<span class="note">nessuno indicato</span>'}</p>
     ${x.notes ? `<p class="note" style="margin:0">Note: ${esc(x.notes)}</p>` : ''}
     <div class="foot">
       <div class="row">
@@ -992,7 +994,7 @@ function signFromCandidate(x) {
   signingForm({
     title: `Acquisto: ${x.name}`,
     playerName: x.name,
-    player: { name: x.name, position: x.position, altPositions: x.altPositions, age: x.age, nationality: x.nationality, ovr: x.ovr, potential: x.potential, height: x.height, foot: x.foot, wage: sr.cap?.wage ?? x.askingWage, value: x.value, loan: x.loan, attributes: x.attributes },
+    player: { name: x.name, position: x.position, altPositions: x.altPositions, age: x.age, nationality: x.nationality, ovr: x.ovr, potential: x.potential, height: x.height, foot: x.foot, wage: sr.cap?.wage ?? x.askingWage, value: x.value, loan: x.loan, attributes: x.attributes, playStyles: x.playStyles },
     op: { kind: x.loan ? 'loanIn' : fee ? 'transfer' : 'free', fee, years: sr.cap?.years },
     rationale: sr.why ? { reasons: [{ type: 'fit', text: sr.why }], against: [], short: `${sr.rank}ª scelta per ${sr.label}`.slice(0, 150) } : null,
   });
@@ -1026,15 +1028,16 @@ function candidateForm(x = null) {
   });
 }
 
-const CAND_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;VSc;Acc;For;Fin\nMario Rossi;ATT;AS;24;66;72;ENG;188;Destro;Exeter City;League One;450000;3500;70;68;75;71';
+const CAND_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;PlayStyles;VSc;Acc;For;Fin\nMario Rossi;ATT;AS;24;66;72;ENG;188;Destro;Exeter City;League One;450000;3500;Colpo di testa+, Rapido;70;68;75;71';
 const CAND_GPT = `Dalle immagini che ti mando (schede di giocatori di EA SPORTS FC 26 che sto valutando per il mercato) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;Valore
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;Valore;PlayStyles
 Regole:
 - Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
 - Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
 - Prezzo (quanto chiede il club), Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 450000, 3500).
 - Altezza in centimetri. Piede: Destro o Sinistro.
 - Aggiungi una colonna per ogni attributo visibile con l'abbreviazione del gioco (es. VSc;Acc;For;Fin;Tes;Let;Rifl) e il valore numerico: servono per il fit di ruolo.
+- PlayStyles: i nomi come li mostra il gioco, separati da virgole; per un PlayStyle+ aggiungi + alla fine (es. Rapido+, Contrasto).
 - Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
 
 function candidateImportForm() {
@@ -1524,19 +1527,21 @@ const HEADERS = {
   nationality: ['naz', 'nazionalita', 'nation', 'nationality'], wage: ['ingaggio', 'stipendio', 'stip.', 'stip', 'wage'],
   value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'], contractLeft: ['durata', 'durata contratto', 'durata residua'],
   height: ['altezza', 'alt.', 'height'], foot: ['piede', 'foot'],
+  playStyles: ['playstyles', 'playstyle', 'play styles', 'stili di gioco', 'stili'],
   askingFee: ['prezzo', 'prezzo richiesto', 'costo', 'cartellino', 'asking price', 'fee'], fromClub: ['club', 'squadra', 'team'], fromLeague: ['campionato', 'lega', 'league'],
 };
 const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(ATTR_ALIASES).map(([k, a]) => [norm(k), a])), ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])) };
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
 const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;VSc;For;PasC;Fin\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2a 11m;188;Destro;68;74;71;40';
 const GPT_PROMPT = `Dalle immagini che ti mando (schermate della rosa o dei giocatori di EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;PlayStyles
 Regole:
 - Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
 - Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
 - Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 6500, 900000).
 - Durata: la durata residua del contratto come la mostra il gioco (es. 1a 11m). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
 - Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con l'abbreviazione del gioco (es. VSc;Acc;PasC;Fin;Tes;Let) e il valore numerico.
+- PlayStyles: i nomi come li mostra il gioco, separati da virgole; per un PlayStyle+ aggiungi + alla fine (es. Rapido+, Contrasto).
 - Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
 
 function splitCSV(text) {
@@ -1617,6 +1622,7 @@ function parseTable(text) {
       wage: parseMoney(o.wage), value: parseMoney(o.value), contractUntil: parseYear(o.contractUntil) ?? parseLeft(o.contractLeft),
       height: parseHeight(o.height), foot: o.foot ? (/^(sin|left|s$|l$)/i.test(o.foot) ? 'Sinistro' : 'Destro') : undefined,
       askingFee: parseMoney(o.askingFee), fromClub: o.fromClub, fromLeague: o.fromLeague,
+      playStyles: o.playStyles ? parsePlayStyles(o.playStyles) : undefined,
       attributes,
     });
   }).filter((p) => p.name && p.age != null);

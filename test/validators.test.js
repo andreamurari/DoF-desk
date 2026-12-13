@@ -197,6 +197,20 @@ describe('single budget: fees and wages', () => {
   });
 });
 
+describe('offer plan', () => {
+  const state = { division: 'league-one', players: squadOf(balancedAges.slice(0, 24), { wage: 5000 }), window: { budgetRemaining: 1000000, foreignersSigned: 0 } };
+  test('the worst case must pass every signing rule', () => {
+    const ok = R.validateOfferPlan(state, { player: player(25), opening: 300000, maxFee: 450000, maxWage: 4000, years: 3 });
+    assert.deepEqual(rules(ok).filter((r) => r !== 'squad.size'), []);
+    // 600k + 4k x 52 = 808k: fine; 800k + 4k x 52 = 1.008M: over the budget
+    assert.deepEqual(rules(R.validateOfferPlan(state, { player: player(25), opening: 300000, maxFee: 800000, maxWage: 4000, years: 3 })), ['budget.cost']);
+  });
+  test('opening above the max, missing numbers, contract too long', () => {
+    const bad = R.validateOfferPlan(state, { player: player(31), opening: 500000, maxFee: 400000, maxWage: null, years: 3 });
+    assert.deepEqual(rules(bad).sort(), ['contract.length', 'plan.maxWage', 'plan.opening']);
+  });
+});
+
 describe('justifying indicative rules', () => {
   const state = { division: 'league-one', players: squadOf(balancedAges.slice(0, 24), { wage: 5000 }) };
   const res = R.validateSigning(state, { player: player(30, { ovr: 75 }), wage: 6000, years: 2 });

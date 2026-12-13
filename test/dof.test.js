@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRules } from '../src/rules/validators.js';
+import * as dof from '../app/dof.js';
 import { buildPrompt, clubContext, findPlayer, findTeam, readProposal, readStandings, standingsContext, systemPrompt, zoneOf } from '../app/dof.js';
 
 const R = createRules(JSON.parse(readFileSync(new URL('../src/rules/rulebook.json', import.meta.url), 'utf8')));
@@ -121,5 +122,68 @@ describe('league table', () => {
     assert.match(c, /1,40 punti a partita fino alla giornata 10, 2,23 da allora \(prima eravamo 8°\)/);
     assert.match(c, /Note degli utenti: capocannoniere/);
     assert.match(standingsContext({ R, career, reports: [] }), /Nessuna classifica/);
+  });
+});
+
+describe('market: role fit, candidates, offer plans', () => {
+  const { fitFor, bestSlot, squadByRole, SLOT_BY_ID, readCandidate, readPlan, readProposal, buildPrompt } = dof;
+  const striker = { name: 'Tom Invented', position: 'ATT', age: 24, height: 189, attributes: { Forza: 80, Elevazione: 78, 'Precisione di testa': 76, Finalizzazione: 70, 'Velocità scatto': 60, Resistenza: 70, 'Posizionamento in attacco': 72 } };
+
+  test('fit: weighted key attributes, height and role penalties', () => {
+    const f = fitFor(striker, SLOT_BY_ID['ATT-D']);
+    assert.equal(f.natural, true);
+    assert.equal(f.heightOff, 0);
+    assert.equal(f.score, Math.round((80 * 2 + 78 * 2 + 76 * 2 + 70 * 2 + 60 + 70 + 72) / 11));
+    const short = fitFor({ ...striker, height: 176 }, SLOT_BY_ID['ATT-D']);
+    assert.equal(short.heightOff, -10);
+    assert.equal(short.score, f.score - 8);
+    assert.equal(fitFor({ ...striker, position: 'CC' }, SLOT_BY_ID['ATT-D']).score, f.score - 8);
+    assert.equal(fitFor({ ...striker, attributes: { Forza: 80 } }, SLOT_BY_ID['ATT-D']).score, null);
+    assert.equal(bestSlot(striker).slot, 'ATT-D');
+  });
+
+  test('squad by role: only players who can play it, best first', () => {
+    const rows = squadByRole([striker, { ...striker, name: 'B', height: 178, attributes: { ...striker.attributes } }, { name: 'C', position: 'POR', age: 30, status: 'out' }]);
+    const att = rows.find((r) => r.slot.id === 'ATT-D').players.map((x) => x.p.name);
+    assert.deepEqual(att, ['Tom Invented', 'B']);
+    assert.deepEqual(rows.find((r) => r.slot.id === 'POR').players, []);
+  });
+
+  test('candidates: attribute abbreviations, loans, bad role', () => {
+    const r = readCandidate({ nome: 'Tom Invented', eta: 24, ruolo: 'ATT', altezza: 189, attributi: { For: 80, Ele: 78, 'precisione di testa': 76, xyz: 3 }, prezzo_richiesto: 400000, ingaggio_richiesto: 3000 });
+    assert.deepEqual(r.candidate.attributes, { Forza: 80, Elevazione: 78, 'Precisione di testa': 76 });
+    assert.equal(r.candidate.askingFee, 400000);
+    assert.equal(readCandidate({ nome: 'X', eta: 20, ruolo: 'DC', prestito: true, club: 'Big FC', prezzo_richiesto: 100 }).candidate.askingFee, 0);
+    assert.match(readCandidate({ nome: 'X', eta: 20, ruolo: 'DC', ruolo_obiettivo: 'LIBERO' }).error, /Ruolo obiettivo/);
+    assert.match(readCandidate({ nome: 'X' }).error, /età e ruolo/);
+  });
+
+  test('offer plan: needs a saved open candidate and reasons', () => {
+    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'watch' }, { id: 'c2', name: 'Old Gone', status: 'dropped' }];
+    const ok = readPlan({ candidato: 'Invented', prima_offerta: 300000, cartellino_massimo: 450000, ingaggio_massimo: 3500, anni: 3, ragioni: [{ tipo: 'fit', testo: 'Torre vera' }], forma_breve: 'Torre per il 5-3-2' }, cands);
+    assert.equal(ok.candidate.id, 'c1');
+    assert.equal(ok.plan.maxFee, 450000);
+    assert.match(readPlan({ candidato: 'Old Gone', cartellino_massimo: 1, ingaggio_massimo: 1, ragioni: [{ tipo: 'fit', testo: 'x' }], forma_breve: 'x' }, cands).error, /non è tra i candidati/);
+    assert.match(readPlan({ candidato: 'Tom Invented', cartellino_massimo: 1, ingaggio_massimo: 1, ragioni: [], forma_breve: 'x' }, cands).error, /ragione/);
+  });
+
+  test('a signing proposal takes the saved candidate data', () => {
+    const cands = [{ id: 'c1', name: 'Tom Invented', status: 'negotiating', age: 24, position: 'ATT', nationality: 'NED', height: 189, ovr: 66, attributes: { Forza: 80 } }];
+    const r = readProposal({ tipo: 'acquisto', giocatore: 'Tom Invented', cartellino: 420000, ingaggio: 3400, anni: 3, ragioni: [{ tipo: 'fit', testo: 'Torre' }], forma_breve: 'Torre' }, [], cands);
+    assert.equal(r.error, undefined);
+    assert.equal(r.proposal.candidateId, 'c1');
+    assert.equal(r.proposal.player.nationality, 'NED');
+    assert.deepEqual(r.proposal.player.attributes, { Forza: 80 });
+  });
+
+  test('the prompt lists squad by role and open candidates with fit and cost', () => {
+    const career = { club: 'Invented Town', division: 'league-one', season: { number: 1, year: 2026 }, window: { label: 'Mercato estivo', budgetRemaining: 1000000 } };
+    const prompt = buildPrompt({ R, career, players: [{ ...striker, name: 'Our Nine', status: 'active', height: 186, wage: 2000 }], candidates: [{ ...striker, status: 'watch', askingFee: 400000, askingWage: 3000, nationality: 'ENG' }, { name: 'Dropped Guy', age: 20, position: 'DC', status: 'dropped' }], events: [], reports: [], history: [], message: { text: 'ciao', author: 'A' } });
+    assert.match(prompt, /ROSA PER RUOLO/);
+    assert.match(prompt, /ATT-D, ATT destro · torre \(186-192 cm\): Nine \d+/);
+    assert.match(prompt, /Tom Invented · ATT · 24 anni/);
+    assert.match(prompt, /costo sul budget €556\.000/);
+    assert.match(prompt, /migliore in rosa Nine/);
+    assert.doesNotMatch(prompt, /Dropped Guy/);
   });
 });

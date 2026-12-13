@@ -135,6 +135,15 @@ Next:
 
 ## Phase 4 — Negotiations
 
+**Done (first part):**
+- Candidates (`careers/{id}/candidates`): a form, a CSV import (extra columns Club, Campionato, Prezzo; instructions for ChatGPT from screenshots), or saved by the DoF from the chat through the `salva_candidato` tool. Status: watching, negotiating, signed, dropped.
+- **Role fit computed in code** (`app/dof.js`, `ROLE_SLOTS`): the eleven roles of the 5-3-2 with height range and weighted key attributes. Fit = weighted average of the key attributes − up to 8 for height outside the range (0.8 a cm) − 2 for an alternative position, − 8 for a role the player does not play; no score below half of the key attributes known. The same scale ranks the squad (ROSA PER RUOLO in the prompt) and the candidates (difference with the best squad player in the role).
+- **Offer plan** (`piano_offerta` tool, `validateOfferPlan`): opening bid, max fee, max weekly wage, years, walk-away point, rationale. The worst case (max fee + max wage) must pass every signing rule and the budget, or the plan goes back to the model with the violations.
+- "Affare chiuso": the signing form opens from the candidate with the plan's numbers and rationale, to correct with the final ones; recording it marks the candidate as signed. A DoF signing proposal for a saved candidate takes the candidate's data.
+- Window close: squad checks at close (24–26 blocks), summary (budget, signings, exits, renewals, wage bill) saved in `careers/{id}/windows`, next window opened with its budget and the foreign-signings counter reset; optional review by the DoF.
+
+**Still open:**
+
 - Candidate form with every needed field: height, key stats, alternative positions, PlayStyles, market value, nationality.
 - The DoF returns a reasoned ranking and an offer plan: opening bid, max fee, max wage, contract years, sell-on %, walk-away point.
 - **Post-validation**: every proposal passes through the validators before being shown. If it breaks a rule, the request goes back to the model with the violation.

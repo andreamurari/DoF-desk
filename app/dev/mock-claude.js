@@ -47,7 +47,7 @@
     me: async () => ({ id: 'u_dev', name: 'Sviluppo' }), profiles: async (ids) => Object.fromEntries(ids.map((i) => [i, { name: i === 'u_dev' ? 'Sviluppo' : 'Amico' }])),
   };
   // Stand-in for Claude: streams a canned answer. A message "PROPOSTA {json}" calls the page's first tool with that
-  // JSON, as the model would; a message "ERRORE" fails like a refused call. Prompts are kept in window.__prompts.
+  // JSON, as the model would, and "STRUMENTO name {json}" the tool with that name; a message "ERRORE" fails like a refused call. Prompts are kept in window.__prompts.
   window.__prompts = [];
   const sample = async (input, opts = {}) => {
     window.__prompts.push(input);
@@ -56,6 +56,9 @@
     let text = `Risposta di prova: prompt di ${String(input).length} caratteri.`;
     const m = msg.match(/PROPOSTA (\{[\s\S]*\})/);
     if (m && opts.tools?.[0]) text += '\nEsito: ' + JSON.stringify(await opts.tools[0].execute(JSON.parse(m[1])));
+    const t = msg.match(/STRUMENTO (\w+) (\{[\s\S]*\})/);
+    const tool = t && opts.tools?.find((x) => x.name === t[1]);
+    if (tool) text += '\nEsito: ' + JSON.stringify(await tool.execute(JSON.parse(t[2])));
     for (let i = 1; i <= 3; i++) {
       if (opts.signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
       await new Promise((r) => setTimeout(r, 120));

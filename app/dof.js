@@ -12,6 +12,9 @@ export const ATTR_ABBR = {
   'Aggressività': 'Agg', 'Tuffo': 'Tuf', 'Presa': 'Pri', 'Rinvio': 'Rin', 'Riflessi': 'Rif', 'Piazzamento': 'Pia',
 };
 
+const POSITIONS = ['POR', 'DC', 'TS', 'TD', 'ES', 'ED', 'CDC', 'CC', 'COC', 'AS', 'AD', 'ATT'];
+const REASON_TYPES = ['fit', 'price', 'wage', 'age', 'potential', 'resale', 'offer', 'contract', 'other'];
+
 // The group's tactical identity, from the original prompt (prompt/prompt-originale.md, section 3), condensed.
 // A career can replace it in its settings (career.identity).
 export const DEFAULT_IDENTITY = `5-3-2 contenimento, stile contropiede, linea difensiva equilibrata. Ruolo per ruolo:
@@ -27,6 +30,62 @@ export const DEFAULT_IDENTITY = `5-3-2 contenimento, stile contropiede, linea di
 - ATT sinistro, attaccante avanzato (offensivo): rapido, esplosivo e verticale, attacca la profondità e finalizza i contropiedi. 175-182 cm.
 - ATT destro, torre (gioco largo): fisico ma mobile: forza e gioco aereo, ma anche gamba per attaccare la profondità verso la bandierina e liberare gli inserimenti. 186-192 cm.
 Piani di crescita: under 21 sempre "Bilanciato"; dai 22 anni piano mirato sul ruolo che occupano nel modulo.`;
+
+// ---------- role fit (phase 4) ----------
+
+// The eleven roles of the 5-3-2 "contenimento" (DEFAULT_IDENTITY): who can play them, height range, key attributes
+// with weights. The fit is computed here, in code, so candidates and squad players are compared on the same scale.
+export const ROLE_SLOTS = [
+  { id: 'POR', label: 'POR · portiere classico', positions: ['POR'], height: [188, 195], weights: { Riflessi: 3, Tuffo: 3, Piazzamento: 2, Presa: 2, Rinvio: 1 } },
+  { id: 'DC-S', label: 'DC braccetto sinistro', positions: ['DC', 'TS'], height: [183, 188], weights: { 'Velocità scatto': 2, Accelerazione: 1, Agilità: 1, 'Lettura difensiva': 2, 'Contrasto in piedi': 2, 'Passaggio corto': 2, 'Controllo palla': 1 } },
+  { id: 'DC-C', label: 'DC centrale · regista difensivo', positions: ['DC'], height: [188, 194], weights: { Forza: 2, Elevazione: 2, 'Precisione di testa': 2, 'Lettura difensiva': 2, 'Contrasto in piedi': 2, Freddezza: 1, 'Passaggio corto': 1, 'Passaggio lungo': 1 } },
+  { id: 'DC-D', label: 'DC braccetto destro', positions: ['DC', 'TD'], height: [183, 188], weights: { 'Velocità scatto': 2, Accelerazione: 1, Agilità: 1, 'Lettura difensiva': 2, 'Contrasto in piedi': 2, 'Passaggio corto': 2, 'Controllo palla': 1 } },
+  { id: 'TS', label: 'TS · tornante di supporto', positions: ['TS', 'ES'], height: [176, 183], weights: { Resistenza: 2, 'Velocità scatto': 1, Accelerazione: 1, 'Contrasto in piedi': 2, 'Lettura difensiva': 1, Intercettazioni: 1, 'Passaggio corto': 2, Cross: 1 } },
+  { id: 'TD', label: 'TD · tornante offensivo', positions: ['TD', 'ED', 'AD'], height: [175, 182], weights: { Accelerazione: 2, 'Velocità scatto': 2, Resistenza: 2, Dribbling: 2, Cross: 2, 'Passaggio corto': 1, Visione: 1 } },
+  { id: 'CDC', label: 'CDC · regista arretrato', positions: ['CDC', 'CC'], height: [178, 185], weights: { Intercettazioni: 3, 'Lettura difensiva': 2, 'Passaggio corto': 2, 'Passaggio lungo': 2, Visione: 1, Freddezza: 1, Reattività: 1 } },
+  { id: 'CC-S', label: 'CC sinistro · box to box strutturato', positions: ['CC', 'CDC'], height: [183, 189], weights: { Resistenza: 2, Forza: 2, 'Contrasto in piedi': 2, Intercettazioni: 1, 'Passaggio corto': 2, Aggressività: 1, 'Controllo palla': 1 } },
+  { id: 'CC-D', label: 'CC destro · box to box incursore', positions: ['CC', 'COC', 'CDC'], height: [176, 183], weights: { Resistenza: 2, Accelerazione: 1, Agilità: 1, 'Posizionamento in attacco': 2, Finalizzazione: 1, 'Passaggio corto': 2, Dribbling: 1, 'Tiri dalla distanza': 1 } },
+  { id: 'ATT-S', label: 'ATT sinistro · attaccante avanzato', positions: ['ATT', 'AS', 'AD'], height: [175, 182], weights: { Accelerazione: 2, 'Velocità scatto': 2, Finalizzazione: 3, 'Posizionamento in attacco': 2, Dribbling: 1, Freddezza: 1 } },
+  { id: 'ATT-D', label: 'ATT destro · torre', positions: ['ATT'], height: [186, 192], weights: { Forza: 2, Elevazione: 2, 'Precisione di testa': 2, Finalizzazione: 2, 'Velocità scatto': 1, Resistenza: 1, 'Posizionamento in attacco': 1 } },
+];
+export const SLOT_BY_ID = Object.fromEntries(ROLE_SLOTS.map((s) => [s.id, s]));
+const positionsOf = (p) => [p.position, ...String(p.altPositions ?? '').split(/[,·/ ]+/)].filter(Boolean);
+
+/**
+ * How well a player fits a role: the weighted average of the role's key attributes, minus up to 8 points for height
+ * outside the range (0.8 a cm) and 2 for an alternative position, 8 for a role he does not play.
+ * score is null when fewer than half of the key attributes are known.
+ */
+export function fitFor(p, slot) {
+  const a = p.attributes ?? {};
+  const all = Object.entries(slot.weights);
+  const known = all.filter(([k]) => a[k] != null);
+  const coverage = known.length / all.length;
+  const attr = known.length ? known.reduce((s, [k, w]) => s + a[k] * w, 0) / known.reduce((s, [, w]) => s + w, 0) : null;
+  const [lo, hi] = slot.height;
+  const heightOff = p.height == null ? null : p.height < lo ? p.height - lo : p.height > hi ? p.height - hi : 0;
+  const plays = positionsOf(p);
+  const natural = slot.positions.includes(p.position);
+  const inRole = natural || plays.some((x) => slot.positions.includes(x));
+  const penalty = Math.min(8, Math.abs(heightOff ?? 0) * 0.8) + (natural ? 0 : inRole ? 2 : 8);
+  return { slot: slot.id, score: attr == null || coverage < 0.5 ? null : Math.round(attr - penalty), attr: attr == null ? null : Math.round(attr), coverage, heightOff, inRole, natural };
+}
+
+/** The role a player fits best among those he can play (any role if he plays none of them). */
+export function bestSlot(p) {
+  const fits = ROLE_SLOTS.map((s) => fitFor(p, s));
+  const pool = fits.some((f) => f.inRole) ? fits.filter((f) => f.inRole) : fits;
+  return pool.reduce((b, f) => ((f.score ?? -1) > (b.score ?? -1) ? f : b), pool[0]);
+}
+
+/** For each role, the squad players who can play it, best fit first. */
+export function squadByRole(players) {
+  const act = players.filter((p) => (p.status ?? 'active') === 'active');
+  return ROLE_SLOTS.map((slot) => ({
+    slot,
+    players: act.map((p) => ({ p, fit: fitFor(p, slot) })).filter((x) => x.fit.inRole).sort((x, y) => (y.fit.score ?? -1) - (x.fit.score ?? -1) || (y.p.ovr ?? 0) - (x.p.ovr ?? 0)),
+  }));
+}
 
 const eur = (n) => (n == null ? '–' : '€' + Math.round(n).toLocaleString('it-IT', { useGrouping: 'always' }));
 const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
@@ -79,6 +138,12 @@ Provenienze realistiche in ${d.name}: ${d.origins.length ? d.origins.join(', ') 
 IDENTITÀ TATTICA
 ${career.identity || DEFAULT_IDENTITY}
 
+MERCATO
+- I candidati stanno in CANDIDATI DI MERCATO. Se l'allenatore te ne descrive uno in chat, salvalo con salva_candidato (una chiamata per giocatore) con tutti i dati che ti ha dato, attributi compresi.
+- Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno una penalità per altezza fuori range e per ruolo non naturale. Lo trovi accanto a ogni candidato e, per la rosa, in ROSA PER RUOLO. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
+- Per ogni obiettivo scelto, prima della trattativa prepara il piano d'offerta con piano_offerta: prima offerta, cartellino massimo, ingaggio massimo settimanale, anni e quando lasciar perdere. Il codice controlla che il caso peggiore (cartellino e ingaggio massimi) rispetti regole e budget. Le ragioni del piano diventeranno la motivazione dell'acquisto.
+- L'allenatore tratta in FC. Quando l'affare è chiuso registra l'acquisto con le cifre reali; se te lo dice in chat, proponi tu la decisione con proponi_decisione e le cifre finali.
+
 STAGIONE
 A metà e a fine stagione (o quando vogliono) gli utenti ti mandano la classifica: la trovi in SITUAZIONE IN CAMPIONATO, con i GF e GS confrontati col resto del campionato. Quando arriva, fai il bilancio: risultato rispetto alle attese per la categoria e per la rosa; attacco e difesa rispetto al campionato e quale reparto ha inciso, citando i giocatori; che cosa cambia per il mercato, i rinnovi e le cessioni. A fine stagione di' anche l'esito (promozione, playoff, salvezza, retrocessione) e le linee guida per la stagione dopo. Anche fuori dal bilancio, tieni conto della classifica: un club in lotta per la promozione e uno che rischia la retrocessione non fanno lo stesso mercato.
 
@@ -107,7 +172,7 @@ function playerLine(R, p) {
 }
 
 /** The club as it is now: budget, squad with attributes and rationales, warnings, recent decisions. */
-export function clubContext({ R, career, players, events = [], reports = [] }) {
+export function clubContext({ R, career, players, events = [], reports = [], candidates = [] }) {
   const g = R.rulebook.general;
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
@@ -135,6 +200,10 @@ ${warnings.length ? warnings.join('\n') : '- nessuno'}
 ROSA (attributi con le abbreviazioni di FC 26)
 ${act.map((p) => `- ${playerLine(R, p)}`).join('\n') || '- vuota'}
 ${away.length ? `\nIN PRESTITO AD ALTRI CLUB\n${away.map((p) => `- ${playerLine(R, p)}${p.exit?.club ? ` · al ${p.exit.club}` : ''}`).join('\n')}\n` : ''}
+${rolesContext(players)}
+
+${candidatesContext({ R, career, players, candidates })}
+
 ${standingsContext({ R, career, reports })}
 
 ULTIME DECISIONI
@@ -142,11 +211,11 @@ ${events.slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */
-export function buildPrompt({ R, career, players, events, reports, history, message }) {
+export function buildPrompt({ R, career, players, events, reports, candidates, history, message }) {
   const convo = history.map((m) => `${m.role === 'assistant' ? 'DS' : m.author || 'Allenatore'}: ${m.text}`).join('\n\n');
   return `${systemPrompt({ R, career })}
 
-${clubContext({ R, career, players, events, reports })}
+${clubContext({ R, career, players, events, reports, candidates })}
 
 CONVERSAZIONE FINORA
 ${convo || '(inizio della conversazione)'}
@@ -199,6 +268,55 @@ export function zoneOf(R, divisionId, pos) {
   return 'metà classifica';
 }
 
+// ---------- candidates (phase 4) ----------
+
+export const CANDIDATE_STATUS = { watch: 'in osservazione', negotiating: 'in trattativa', signed: 'preso', dropped: 'scartato' };
+const surnameOf = (name) => String(name ?? '').trim().split(/\s+/).pop();
+const fitText = (f) => (f.score == null ? 'fit ? (attributi insufficienti)' : `fit ${f.score}${f.heightOff ? `, altezza ${f.heightOff > 0 ? '+' : ''}${f.heightOff} cm dal range` : ''}${f.natural ? '' : ' (ruolo non naturale)'}`);
+
+function rolesContext(players) {
+  return `ROSA PER RUOLO (fit del codice, 0-99)
+${squadByRole(players).map(({ slot, players: ps }) => `- ${slot.id}, ${slot.label} (${slot.height[0]}-${slot.height[1]} cm): ${ps.slice(0, 4).map(({ p, fit }) => `${surnameOf(p.name)} ${fit.score ?? `? (OVR ${p.ovr ?? '?'})`}${fit.natural ? '' : '*'}`).join(', ') || 'nessuno'}`).join('\n')}
+(* = ruolo non naturale)`;
+}
+
+/** The candidate's role: the one chosen for him, or the one he fits best. */
+export const candidateSlot = (c) => SLOT_BY_ID[c.slot] ?? SLOT_BY_ID[bestSlot(c).slot];
+
+/** Fit for the candidate's role and the best squad player in it, for the comparison. */
+export function candidateFit(c, players) {
+  const slot = candidateSlot(c);
+  const fit = fitFor(c, slot);
+  const best = squadByRole(players).find((r) => r.slot.id === slot.id)?.players[0] ?? null;
+  return { slot, fit, best, diff: fit.score != null && best?.fit.score != null ? fit.score - best.fit.score : null };
+}
+
+export const candidateCost = (R, c) => R.operationCost({ fee: c.askingFee ?? 0, wage: c.askingWage ?? 0 });
+
+function candidatesContext({ R, career, players, candidates }) {
+  const open = candidates.filter((c) => c.status === 'watch' || c.status === 'negotiating');
+  if (!open.length) return 'CANDIDATI DI MERCATO\nNessuno al momento.';
+  return `CANDIDATI DI MERCATO
+${open.map((c) => {
+    const { slot, fit, best, diff } = candidateFit(c, players);
+    const attrs = Object.entries(c.attributes ?? {}).map(([k, v]) => `${ATTR_ABBR[k] ?? k} ${v}`).join(' ');
+    const pl = c.plan;
+    return `- ${[
+      `${c.name} · ${c.position ?? '?'}${c.altPositions ? ` (anche ${c.altPositions})` : ''} · ${c.age ?? '?'} anni`,
+      `OVR ${c.ovr ?? '?'}${c.potential ? `/POT ${c.potential}` : ''}`,
+      c.nationality ? `${c.nationality}${R.isForeign(c) ? ' (extra UK/IRL)' : ''}` : 'nazionalità ?',
+      [c.foot, c.height ? `${c.height} cm` : ''].filter(Boolean).join(', '),
+      c.loan ? `in prestito da ${c.loan.parentClub || c.fromClub || '?'}` : `da ${c.fromClub || '?'}${c.fromLeague ? ` (${c.fromLeague})` : ''}`,
+      `chiede ${c.loan ? '' : `cartellino ${eur(c.askingFee)} e `}${eur(c.askingWage)}/sett (costo sul budget ${eur(candidateCost(R, c))})`,
+      `per ${slot.id}: ${fitText(fit)}${best ? `, migliore in rosa ${surnameOf(best.p.name)} ${best.fit.score ?? '?'}${diff != null ? ` (${diff > 0 ? '+' : ''}${diff})` : ''}` : ', nessuno in rosa per il ruolo'}`,
+      `stato: ${CANDIDATE_STATUS[c.status]}`,
+      pl ? `piano: prima offerta ${eur(pl.opening)}, max ${eur(pl.maxFee)}, ingaggio max ${eur(pl.maxWage)}/sett, ${pl.years ?? '?'} anni${pl.walkAway ? `, si lascia se ${pl.walkAway}` : ''}` : '',
+      c.notes ? `note: ${c.notes}` : '',
+      attrs,
+    ].filter(Boolean).join(' · ')}`;
+  }).join('\n')}`;
+}
+
 const dec = (n, d) => n.toFixed(d).replace('.', ',');
 const PHASE_IT = { mid: 'a metà stagione', end: 'a fine stagione', other: 'durante la stagione' };
 
@@ -241,8 +359,6 @@ export function standingsContext({ R, career, reports = [] }) {
 
 const KIND_BY_TIPO = { acquisto: 'transfer', svincolato: 'free', prestito_entrata: 'loanIn', promozione: 'promotion', rinnovo: 'renewal', cessione: 'sale', svincolo: 'release', prestito_uscita: 'loanOut', rientro: 'return' };
 export const SIGNING_KINDS = ['transfer', 'free', 'loanIn', 'promotion'];
-const POSITIONS = ['POR', 'DC', 'TS', 'TD', 'ES', 'ED', 'CDC', 'CC', 'COC', 'AS', 'AD', 'ATT'];
-const REASON_TYPES = ['fit', 'price', 'wage', 'age', 'potential', 'resale', 'offer', 'contract', 'other'];
 
 export const PROPOSAL_TOOL = {
   name: 'proponi_decisione',
@@ -285,6 +401,99 @@ export const PROPOSAL_TOOL = {
   },
 };
 
+const ATTR_BY_NAME = Object.fromEntries(Object.entries(ATTR_ABBR).flatMap(([name, abbr]) => [[norm(name), name], [norm(abbr), name]]));
+const SLOT_IDS = ROLE_SLOTS.map((s) => s.id);
+
+export const CANDIDATE_TOOL = {
+  name: 'salva_candidato',
+  description: "Salva (o aggiorna, se ha lo stesso nome) un candidato di mercato che l'allenatore ti ha descritto. Il codice calcola il fit per ruolo e risponde con il confronto con la rosa. Cifre in euro senza simboli, ingaggi settimanali.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      nome: { type: 'string' }, eta: { type: 'integer' }, ruolo: { type: 'string', enum: POSITIONS }, ruoli_alternativi: { type: 'string', description: 'Sigle separate da virgole' },
+      ovr: { type: 'integer' }, potenziale: { type: 'integer' }, nazionalita: { type: 'string', description: 'Codice a tre lettere' }, altezza: { type: 'integer', description: 'cm' },
+      piede: { type: 'string', enum: ['Destro', 'Sinistro'] }, valore: { type: 'number' }, club: { type: 'string' }, campionato: { type: 'string' },
+      prestito: { type: 'boolean', description: 'true se arriva in prestito' }, prestito_da_campionato: { type: 'string', enum: ['league-two', 'league-one', 'championship', 'premier-league', 'other'] },
+      prezzo_richiesto: { type: 'number', description: 'Cartellino richiesto (0 per uno svincolato)' }, ingaggio_richiesto: { type: 'number', description: 'Ingaggio settimanale richiesto' },
+      ruolo_obiettivo: { type: 'string', enum: SLOT_IDS, description: 'Il ruolo del nostro modulo per cui lo valutiamo; se manca, quello in cui rende di più' },
+      attributi: { type: 'object', description: 'Attributi con le abbreviazioni di FC 26 (VSc, Acc, PasC, Let, Tuf…) o i nomi completi', additionalProperties: { type: 'integer' } },
+      note: { type: 'string' },
+    },
+    required: ['nome', 'eta', 'ruolo'],
+  },
+};
+
+export const PLAN_TOOL = {
+  name: 'piano_offerta',
+  description: "Salva il piano d'offerta per un candidato già salvato, prima della trattativa in FC. Il codice controlla che il caso peggiore (cartellino e ingaggio massimi) rispetti regole e budget; se non passa, risponde con i problemi da correggere.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      candidato: { type: 'string', description: 'Il nome del candidato, come salvato' },
+      prima_offerta: { type: 'number' }, cartellino_massimo: { type: 'number', description: '0 per uno svincolato o un prestito senza costo' },
+      ingaggio_massimo: { type: 'number', description: 'Settimanale' }, anni: { type: 'integer' },
+      colpo_stagionale: { type: 'boolean', description: "Solo se l'ingaggio massimo supera il tetto e approvi il colpo stagionale" },
+      soglia_abbandono: { type: 'string', description: 'Quando lasciar perdere, es. "se chiedono più di 650k o più di 3 anni"' },
+      note: { type: 'string' },
+      ragioni: { type: 'array', minItems: 1, items: { type: 'object', properties: { tipo: { type: 'string', enum: REASON_TYPES }, testo: { type: 'string' } }, required: ['tipo', 'testo'] } },
+      nonostante: { type: 'array', items: { type: 'object', properties: { regola: { type: 'string' }, testo: { type: 'string' } }, required: ['testo'] } },
+      forma_breve: { type: 'string', maxLength: 150 },
+    },
+    required: ['candidato', 'cartellino_massimo', 'ingaggio_massimo', 'ragioni', 'forma_breve'],
+  },
+};
+
+const numOrNull = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
+
+function readRationaleInput(input) {
+  return {
+    reasons: (input.ragioni ?? []).map((r) => ({ type: REASON_TYPES.includes(r.tipo) ? r.tipo : 'other', text: String(r.testo ?? '').trim() })).filter((r) => r.text),
+    against: (input.nonostante ?? []).map((a) => ({ rule: a.regola || undefined, text: String(a.testo ?? '').trim() })).filter((a) => a.text),
+    short: String(input.forma_breve ?? '').trim().slice(0, 150),
+  };
+}
+
+/** salva_candidato input -> candidate fields (without status and bookkeeping), or an error for the model. */
+export function readCandidate(input) {
+  const name = String(input?.nome ?? '').trim();
+  if (!name) return { error: 'Manca il nome.' };
+  if (numOrNull(input.eta) == null || !input.ruolo) return { error: 'Servono almeno età e ruolo.' };
+  if (input.ruolo_obiettivo && !SLOT_BY_ID[input.ruolo_obiettivo]) return { error: `Ruolo obiettivo sconosciuto: ${input.ruolo_obiettivo}. Usa uno di: ${SLOT_IDS.join(', ')}.` };
+  const attributes = {};
+  for (const [k, v] of Object.entries(input.attributi ?? {})) {
+    const nm = ATTR_BY_NAME[norm(k)];
+    if (nm && numOrNull(v) != null) attributes[nm] = Number(v);
+  }
+  const loan = input.prestito ? { parentClub: input.club || '', parentDivision: input.prestito_da_campionato || undefined } : null;
+  return {
+    candidate: {
+      name, position: input.ruolo, altPositions: input.ruoli_alternativi || undefined, age: numOrNull(input.eta), ovr: numOrNull(input.ovr), potential: numOrNull(input.potenziale),
+      nationality: input.nazionalita ? String(input.nazionalita).toUpperCase() : undefined, height: numOrNull(input.altezza), foot: input.piede || undefined, value: numOrNull(input.valore),
+      fromClub: input.club || undefined, fromLeague: input.campionato || undefined, loan, askingFee: loan ? 0 : numOrNull(input.prezzo_richiesto), askingWage: numOrNull(input.ingaggio_richiesto),
+      slot: input.ruolo_obiettivo || undefined, attributes, notes: input.note || undefined,
+    },
+  };
+}
+
+/** piano_offerta input -> { candidate, plan }, or an error for the model. */
+export function readPlan(input, candidates) {
+  const open = candidates.filter((c) => c.status !== 'signed' && c.status !== 'dropped');
+  const { player: candidate, candidates: found } = findPlayer(open, input?.candidato);
+  if (!candidate) {
+    return { error: found.length ? `Nome ambiguo: ${found.map((c) => c.name).join(', ')}.` : `${input?.candidato} non è tra i candidati: salvalo prima con salva_candidato. Candidati: ${open.map((c) => c.name).join(', ') || 'nessuno'}.` };
+  }
+  const rationale = readRationaleInput(input);
+  if (!rationale.reasons.length) return { error: 'Serve almeno una ragione.' };
+  if (!rationale.short) return { error: 'Serve la forma breve.' };
+  return {
+    candidate,
+    plan: {
+      opening: numOrNull(input.prima_offerta), maxFee: numOrNull(input.cartellino_massimo), maxWage: numOrNull(input.ingaggio_massimo), years: numOrNull(input.anni),
+      marquee: !!input.colpo_stagionale, walkAway: input.soglia_abbandono || undefined, notes: input.note || undefined, rationale,
+    },
+  };
+}
+
 /** Finds a player by name: exact (ignoring case and accents), then by surname. */
 export function findPlayer(players, name) {
   const n = norm(name);
@@ -300,14 +509,10 @@ export function findPlayer(players, name) {
  * Turns the tool input into the app's proposal shape, or an error message for the model.
  * Returns { proposal } or { error }. The proposal is checked against the rules by app.js.
  */
-export function readProposal(input, players) {
+export function readProposal(input, players, candidates = []) {
   const kind = KIND_BY_TIPO[input?.tipo];
   if (!kind) return { error: `Tipo di decisione sconosciuto: ${input?.tipo}.` };
-  const rationale = {
-    reasons: (input.ragioni ?? []).map((r) => ({ type: REASON_TYPES.includes(r.tipo) ? r.tipo : 'other', text: String(r.testo ?? '').trim() })).filter((r) => r.text),
-    against: (input.nonostante ?? []).map((a) => ({ rule: a.regola || undefined, text: String(a.testo ?? '').trim() })).filter((a) => a.text),
-    short: String(input.forma_breve ?? '').trim().slice(0, 150),
-  };
+  const rationale = readRationaleInput(input);
   if (!rationale.reasons.length) return { error: 'Serve almeno una ragione.' };
   if (!rationale.short) return { error: 'Serve la forma breve.' };
   const name = String(input.giocatore ?? '').trim();
@@ -315,22 +520,27 @@ export function readProposal(input, players) {
   const num = (v) => (v == null || v === '' || Number.isNaN(Number(v)) ? null : Number(v));
 
   if (SIGNING_KINDS.includes(kind)) {
-    const n = input.nuovo_giocatore ?? {};
-    if (num(n.eta) == null || !n.ruolo) return { error: "Per un giocatore che arriva servono almeno età e ruolo (nuovo_giocatore.eta, nuovo_giocatore.ruolo)." };
+    // A saved candidate supplies the player's data the model leaves out.
+    const cand = findPlayer(candidates.filter((c) => c.status !== 'signed' && c.status !== 'dropped'), name).player;
+    const n = {
+      ...(cand ? { eta: cand.age, ruolo: cand.position, ruoli_alternativi: cand.altPositions, ovr: cand.ovr, potenziale: cand.potential, nazionalita: cand.nationality, altezza: cand.height, piede: cand.foot, valore: cand.value, club_provenienza: cand.loan?.parentClub || cand.fromClub, prestito_da_campionato: cand.loan?.parentDivision } : {}),
+      ...Object.fromEntries(Object.entries(input.nuovo_giocatore ?? {}).filter(([, v]) => v != null && v !== '')),
+    };
+    if (num(n.eta) == null || !n.ruolo) return { error: "Per un giocatore che arriva servono almeno età e ruolo (nuovo_giocatore.eta, nuovo_giocatore.ruolo), oppure salvalo prima come candidato." };
     if (players.some((p) => (p.status ?? 'active') === 'active' && norm(p.name) === norm(name))) return { error: `${name} è già in rosa.` };
     const loan = kind === 'loanIn' ? { parentClub: n.club_provenienza || '', parentDivision: n.prestito_da_campionato || undefined } : null;
     const player = {
       name, position: n.ruolo, altPositions: n.ruoli_alternativi || undefined, age: num(n.eta), nationality: n.nazionalita ? String(n.nazionalita).toUpperCase() : undefined,
       ovr: num(n.ovr), potential: num(n.potenziale), height: num(n.altezza), foot: n.piede || undefined, wage: num(input.ingaggio) ?? 0, value: num(n.valore),
-      fromClub: n.club_provenienza || undefined, loan, attributes: {},
+      fromClub: n.club_provenienza || undefined, loan, attributes: cand?.attributes ?? {},
     };
     if (!loan && num(input.anni) == null) return { error: 'Servono gli anni di contratto.' };
-    return { proposal: { kind, playerName: name, player, op: { kind, fee: num(input.cartellino) ?? 0, years: num(input.anni), marquee: !!input.colpo_stagionale }, rationale } };
+    return { proposal: { kind, playerName: cand?.name ?? name, candidateId: cand?.id, player: cand ? { ...player, name: cand.name } : player, op: { kind, fee: num(input.cartellino) ?? 0, years: num(input.anni), marquee: !!input.colpo_stagionale }, rationale } };
   }
 
-  const { player, candidates } = findPlayer(players, name);
+  const { player, candidates: matches } = findPlayer(players, name);
   if (!player) {
-    return { error: candidates.length ? `Nome ambiguo: ${candidates.map((p) => p.name).join(', ')}. Usa il nome esatto.` : `${name} non è in rosa. Giocatori: ${players.map((p) => p.name).join(', ')}.` };
+    return { error: matches.length ? `Nome ambiguo: ${matches.map((p) => p.name).join(', ')}. Usa il nome esatto.` : `${name} non è in rosa. Giocatori: ${players.map((p) => p.name).join(', ')}.` };
   }
   const status = player.status ?? 'active';
   if (kind === 'return' && status !== 'loanedOut') return { error: `${player.name} non è in prestito ad altri club.` };

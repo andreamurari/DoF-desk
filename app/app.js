@@ -1232,19 +1232,29 @@ function seasonCloseForm() {
   const year = c.season?.year ?? new Date().getFullYear();
   const number = c.season?.number ?? 1;
   const div = safeDivision(c);
-  const rep = S.reports.find((r) => r.season === number && r.table?.length && r.ourTeam);
-  const us = rep?.table.find((r) => r.team === rep.ourTeam) ?? null;
+  const saved = S.reports.find((r) => r.season === number && r.table?.length && r.ourTeam);
+  const finalSaved = saved?.phase === 'end' ? saved : null;
+  // The final table: the one saved at the end of this season, or the one pasted here (saved with the close).
+  let rep = finalSaved ?? saved ?? null;
+  let us = rep?.table.find((r) => r.team === rep.ourTeam) ?? null;
+  let outcomeTouched = false;
   const outcome0 = us ? suggestedOutcome(R, div, us.pos) : 'stayed';
+  const usLine = () => (us ? `${us.pos}° con ${us.pts} pt, GF ${us.gf ?? '–'} GS ${us.ga ?? '–'} (${PHASE_LABEL[rep.phase] ?? 'classifica'})${zoneOf(R, div, us.pos) === 'playoff' ? ' · zona playoff: se li avete vinti, scegli "Promossi"' : ''}` : 'Nessuna classifica: incolla quella finale qui sotto, oppure scegli l\'esito a mano.');
   const end = seasonEnd(S.players, year);
   const box = (cls, p, label, on = true) => `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" class="${cls}" data-id="${esc(p.id)}" style="width:22px;min-height:22px"${on ? ' checked' : ''}> ${label}</label>`;
   const who = (p) => `<b>${esc(p.name)}</b> <span class="note">${esc(p.position ?? '')} · ${esc(p.age ?? '–')} anni · OVR ${esc(p.ovr ?? '–')}</span>`;
-  openDialog(`${head(`Chiudi la stagione ${number} (${seasonLabel(year)})`, `${divName(div)}${us ? ` · ${us.pos}° con ${us.pts} pt, GF ${us.gf ?? '–'} GS ${us.ga ?? '–'} (${PHASE_LABEL[rep.phase] ?? 'classifica'})` : ' · nessuna classifica di questa stagione: aggiungila dal DS per averla nel bilancio'}`)}
+  openDialog(`${head(`Chiudi la stagione ${number} (${seasonLabel(year)})`, divName(div))}
+    ${finalSaved ? '' : `<fieldset><legend>Classifica finale</legend>
+      <label for="n-table">Incollala qui (o il CSV di ChatGPT dalla schermata)<textarea id="n-table" rows="5" placeholder="Pos;Squadra;G;V;N;P;GF;GS;Pt"></textarea></label>
+      <div class="row"><button type="button" class="quiet" data-act="copy-table-gpt">Copia le istruzioni per ChatGPT</button></div>
+      <div id="n-teambox"></div>
+    </fieldset>`}
     <fieldset><legend>Esito</legend>
+      <p style="margin:0" id="n-us">${esc(usLine())}</p>
       <div class="grid">
         ${select('n-out', 'Com\'è andata', [['promoted', 'Promossi'], ['stayed', 'Salvi, stessa categoria'], ['relegated', 'Retrocessi']], outcome0)}
         ${select('n-div', 'Categoria della prossima stagione', R.rulebook.divisionOrder.map((id) => [id, divName(id)]), nextDivision(R, div, outcome0))}
       </div>
-      ${us && zoneOf(R, div, us.pos) === 'playoff' ? '<p class="note" style="margin:0">Eravate in zona playoff: se li avete vinti, scegli "Promossi".</p>' : ''}
       <p class="note" style="margin:0">Con la nuova categoria cambiano le regole del club che l'app controlla (prestiti, stranieri, quote).</p>
     </fieldset>
     <fieldset><legend>Contratti in scadenza (${end.expiring.length})</legend>
@@ -1279,7 +1289,9 @@ function seasonCloseForm() {
     const ask = $('#n-ask').checked && S.sample;
     const leaving = new Set([...expired, ...loanEnds].map((p) => p.id));
     const now = Date.now();
+    const pasted = rep && rep !== saved && rep !== finalSaved ? rep : null;
     const ok = await run(async () => {
+      if (pasted) await S.db.collection(`careers/${S.careerId}/reports`).add(clean({ ...pasted, by: S.uid, at: now - 1 }));
       for (const p of expired) {
         await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ status: 'out', exit: { kind: 'expired', season: number, at: now } }));
         await addEvent({ type: 'decision', kind: 'expired', playerId: p.id, playerName: p.name, short: `Contratto scaduto (fino al ${p.contractUntil})`, fee: 0, cost: 0 });
@@ -1318,6 +1330,30 @@ function seasonCloseForm() {
     }
   },
   () => {
+    if ($('#n-table')) {
+      const table = readStandings(splitCSV(val('n-table')));
+      const names = table.map((r) => r.team);
+      const box = $('#n-teambox');
+      if (box.dataset.names !== names.join('|')) {
+        box.dataset.names = names.join('|');
+        const pick = findTeam(table, c.club)?.team ?? '';
+        box.innerHTML = names.length ? select('n-team', 'La nostra squadra', [['', '– scegli –'], ...names.map((n) => [n, n])], pick) : (val('n-table') ? '<p class="note">Nessuna riga valida: servono almeno squadra e punti.</p>' : '');
+      }
+      const team = val('n-team');
+      if (table.length && team) {
+        rep = { season: number, year, phase: 'end', table, ourTeam: team };
+        us = table.find((r) => r.team === team) ?? null;
+      } else {
+        rep = saved ?? null;
+        us = rep?.table.find((r) => r.team === rep.ourTeam) ?? null;
+      }
+      $('#n-us').textContent = usLine();
+      // The table suggests the outcome until someone picks one by hand.
+      if (!outcomeTouched && us) {
+        const sug = suggestedOutcome(R, div, us.pos);
+        if (val('n-out') !== sug) setVal('n-out', sug);
+      }
+    }
     const out = val('n-out');
     if ($('#n-out').dataset.last !== out) { $('#n-out').dataset.last = out; setVal('n-div', nextDivision(R, div, out)); }
     const leave = $$('.n-exp:checked').length + $$('.n-lin:checked').length;
@@ -1326,6 +1362,7 @@ function seasonCloseForm() {
     $('#n-sum').textContent = `Rosa dopo la chiusura: ${size} giocatori (${leave} escono, ${back} rientrano).${size < R.rulebook.general.squad.minSize ? ` Sotto il minimo di ${R.rulebook.general.squad.minSize}: va completata nel mercato estivo.` : ''}`;
   });
   $('#n-out').dataset.last = outcome0;
+  $('#n-out').addEventListener('change', () => { outcomeTouched = true; });
 }
 
 // ---------- paste a conversation: the DoF extracts the decisions as cards to confirm ----------
@@ -1365,9 +1402,7 @@ ${t}
 
 const QUICK = {
   mercato: "Metti in ordine di preferenza i profili da ordinare, una ricerca per ruolo con classifica_candidati: confrontali con chi abbiamo (fit, fisico, età, costo sul budget), dai un tetto dove serve e segna chi sconsigli.",
-  analisi: "Fai l'analisi di inizio finestra: lacune per ruolo rispetto al nostro modulo, chi cederesti e perché, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
-  contratti: 'Guarda i contratti: chi rinnoveresti e a quali condizioni (anni e ingaggio), chi lasceresti andare in scadenza e chi cederesti adesso?',
-  situazione: 'Riassumi la situazione del club in poche righe: budget, punti forti, punti deboli, priorità della finestra.',
+  analisi: "Fai l'analisi di inizio finestra, breve e operativa: lacune per ruolo rispetto al nostro modulo (tenendo conto della classifica, se c'è), chi cederesti e perché, i contratti da rinnovare o da lasciare scadere, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
   bilancio: "Fai il bilancio della stagione fin qui partendo dall'ultima classifica: risultato rispetto alle attese, attacco e difesa rispetto al campionato e chi ha inciso, e cosa cambia per mercato, rinnovi e cessioni.",
 };
 
@@ -1375,12 +1410,10 @@ function dofSkeleton() {
   return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
       <h2 id="dof-title" style="margin:0">Il DS</h2>
       <div class="row">
-        <button type="button" class="quiet" data-act="dof-quick" data-q="analisi">Analisi della rosa</button>
-        <button type="button" class="quiet" data-act="dof-quick" data-q="contratti">Contratti</button>
-        <button type="button" class="quiet" data-act="dof-quick" data-q="situazione">Situazione</button>
+        <button type="button" data-act="dof-quick" data-q="analisi">Analisi di inizio finestra</button>
         <button type="button" class="quiet" data-act="dof-quick" data-q="bilancio" id="dof-bilancio" hidden>Bilancio stagione</button>
-        <button type="button" data-act="standings">Aggiorna la classifica</button>
-        <button type="button" data-act="paste-convo">Incolla una conversazione</button>
+        <button type="button" class="quiet" data-act="standings">Classifica di metà stagione</button>
+        <button type="button" class="quiet" data-act="paste-convo">Incolla una conversazione</button>
       </div>
     </div>
     <p class="note" id="dof-note"></p>
@@ -1615,7 +1648,7 @@ Una riga per squadra, nell'ordine della classifica (G giocate, V vinte, N paregg
 
 function standingsForm() {
   const c = S.career;
-  openDialog(`${head('Aggiorna la classifica', 'Il DS la riceve in ogni messaggio e ne tiene conto per mercato, rinnovi e cessioni.')}
+  openDialog(`${head('Classifica di metà stagione', 'Per il mercato invernale: il DS la riceve in ogni messaggio. Quella finale va in "Chiudi la stagione".')}
     <div class="grid">${select('s-phase', 'Momento', [['mid', 'Metà stagione'], ['end', 'Fine stagione'], ['other', 'Altro momento']], 'mid')}</div>
     <label for="s-file">File CSV<input type="file" id="s-file" accept=".csv,text/csv,.txt,text/plain"></label>
     <label for="s-text">Oppure incolla la classifica<textarea id="s-text" rows="8" placeholder="Pos;Squadra;G;V;N;P;GF;GS;Pt&#10;1;Club A;23;15;5;3;40;18;50"></textarea></label>

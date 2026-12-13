@@ -130,7 +130,7 @@ Done:
 
 Next:
 - **Paste a conversation** (done): paste a chat held elsewhere (up to 60,000 characters); the DoF proposes the decisions actually taken, one card each through the usual tool and checks, skips those already recorded or missing figures and lists what it skipped. The chat keeps a one-line note, not the pasted text.
-- **The DoF's notebook** (memory layer 3): plans and promises the DoF wants to remember.
+- **The DoF's notebook** (memory layer 3), optional: plans and promises the DoF wants to remember from one window to the next ("sell X in January if…"). Only if it adds no step for the group: the model writes it by itself.
 - Structured analysis cards (gaps, budget split by position) if the chat answers prove too loose.
 
 ## Phase 4 — Negotiations
@@ -149,13 +149,12 @@ How the group works the market: for a role they get 4-5 profiles, the DoF ranks 
 **Still open:** nothing for now.
 - Dropped: a step-by-step offer plan and negotiation log, since the group negotiates in FC and brings only the outcome.
 
-## Phase 5 — Ongoing management
+## Phase 5 — Ongoing management (trimmed)
 
-- Incoming offers: the DoF decides using defined thresholds (e.g. ≥ 1.5× value, max 2 starters sold per window) and names replacement profiles.
-- Renewals and expiries: the DoF decides who to renew (within the contract bands) and who to let go.
-- Every sale, release, loan out and renewal is recorded with its rationale, like signings.
-- Monthly academy report: for each prospect — promote, release, "big club poaching" or keep.
-- Staff: slot entry at season start and max-star checks.
+**Principle:** the group consults the DoF almost only during transfer windows (summer and January), plus the league table at mid and end of season. The app must not add steps outside those sessions: one action instead of three, the negotiation stays in FC, only the outcome reaches the chat.
+
+- Incoming offers, renewals, expiries: handled in the chat during the window, recorded as cards like every other decision (done through phase 3). Thresholds such as "≥ 1.5× value" can go into the DoF's prompt if the group wants them.
+- Dropped: the monthly academy report and the staff checks, which would mean sessions outside the windows.
 
 ## Phase 6 — Window close & new season
 

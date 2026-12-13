@@ -303,3 +303,42 @@ describe('fit floors, foot and the best eleven', () => {
     assert.equal(xi.filter((r) => !r.p).length, ROLE_SLOTS.length - 3);
   });
 });
+
+describe('reading photos of FC screens', () => {
+  const { faceCheck, namesMatch, matchByName } = dof;
+  const attrs = {
+    Accelerazione: 70, 'Velocità scatto': 80, Finalizzazione: 60, 'Tiri dalla distanza': 50, 'Potenza tiro': 70, 'Posizionamento in attacco': 60, Rigori: 50, 'Tiri al volo': 40,
+    'Passaggio corto': 70, Visione: 60, Cross: 50, 'Passaggio lungo': 60, 'Precisione punizioni': 40, Effetto: 50, Dribbling: 60, 'Controllo palla': 70, Agilità: 80, Equilibrio: 60,
+    'Lettura difensiva': 50, 'Contrasto in piedi': 50, Intercettazioni: 50, 'Precisione di testa': 70, Scivolata: 40, Forza: 70, Resistenza: 80, Aggressività: 60, Elevazione: 60,
+  };
+  // 0.45*70+0.55*80 = 75.5; 0.45*60+0.2*50+0.2*70+0.05*(60+50+40) = 58.5; 0.35*70+0.2*60+0.2*50+0.15*60+0.05*(40+50) = 60;
+  // 0.5*60+0.35*70+0.1*80+0.05*60 = 65.5; 0.3*50+0.3*50+0.2*50+0.1*70+0.1*40 = 51; 0.5*70+0.25*80+0.2*60+0.05*60 = 70
+  const faces = { Velocità: 76, Tiro: 59, Passaggi: 60, Dribbling: 66, Difesa: 51, Fisico: 70 };
+  test('the six summaries add up when the attributes are read right', () => {
+    assert.deepEqual(faceCheck(attrs, faces), { checked: 6, bad: [] });
+  });
+  test('a misread attribute shows up in its summary', () => {
+    const r = faceCheck({ ...attrs, 'Passaggio corto': 76 }, faces);
+    assert.deepEqual(r.bad, [{ stat: 'Passaggi', read: 60, computed: 62 }]);
+    // Three points on an attribute weighing 35% is about one point on the summary: caught.
+    assert.equal(faceCheck({ ...attrs, 'Passaggio corto': 73 }, faces).bad.length, 1);
+  });
+  test('a summary is not checked when one of its attributes is missing', () => {
+    const { Forza, ...rest } = attrs;
+    assert.equal(faceCheck(rest, faces).checked, 5);
+    assert.equal(faceCheck(attrs, {}).checked, 0);
+  });
+  test('names: initial, full first name or surname only are the same player', () => {
+    assert.ok(namesMatch('L. Rossi', 'Luca Rossi'));
+    assert.ok(namesMatch('ROSSI', 'L. Rossi'));
+    assert.ok(namesMatch('M. de Vries', 'Mark DE VRIES'));
+    assert.ok(!namesMatch('L. Rossi', 'T. Rossi'));
+    assert.ok(!namesMatch('L. Rossi', 'L. Bianchi'));
+  });
+  test('matching a name to the squad needs one answer', () => {
+    const squad = [{ name: 'L. Rossi' }, { name: 'A. Verdi' }, { name: 'T. Verdi' }];
+    assert.equal(matchByName(squad, 'Luca Rossi')?.name, 'L. Rossi');
+    assert.equal(matchByName(squad, 'VERDI'), null);
+    assert.equal(matchByName(squad, 'Tom Verdi')?.name, 'T. Verdi');
+  });
+});

@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, faceCheck, matchByName, namesMatch, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -29,6 +29,10 @@ const ATTR_ALIASES = {
   'att. position': 'Posizionamento in attacco', interceptions: 'Intercettazioni', 'def. awareness': 'Lettura difensiva', 'standing tackle': 'Contrasto in piedi',
   'sliding tackle': 'Scivolata', aggression: 'Aggressività', composure: 'Freddezza', 'gk diving': 'Tuffo', 'gk handling': 'Presa', 'gk kicking': 'Rinvio',
   'gk positioning': 'Piazzamento', 'gk reflexes': 'Riflessi', penalties: 'Rigori', volleys: 'Tiri al volo', 'fk accuracy': 'Precisione punizioni', curve: 'Effetto',
+  // The labels FC 26 shows in Italian.
+  'acceleraz.': 'Accelerazione', 'vel. scatto': 'Velocità scatto', 'finalizzaz.': 'Finalizzazione', 'pos. attacco': 'Posizionamento in attacco', 'pot. tiro': 'Potenza tiro',
+  'tiri dist.': 'Tiri dalla distanza', 'prec. puniz.': 'Precisione punizioni', 'pass. lungo': 'Passaggio lungo', 'pass. corto': 'Passaggio corto', 'contr. palla': 'Controllo palla',
+  'intercettaz.': 'Intercettazioni', 'prec. testa': 'Precisione di testa', 'lettura dif.': 'Lettura difensiva', 'contr. piedi': 'Contrasto in piedi', 'piazzam.': 'Piazzamento',
 };
 const attrName = (k) => ATTR_BY_KEY[norm(k)] ?? k;
 const ROLE_ATTRS = {
@@ -777,6 +781,7 @@ function signingForm(prefill = null, proposalId = null) {
       </div>
       ${check('o-marquee', "Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS", !!prefill?.op.marquee)}
     </fieldset>
+    ${photoBlock('Compila dalle foto', 'Le schermate del giocatore (scheda e attributi, della rosa o del mercato): Claude compila i campi qui sotto.')}
     ${playerFields(prefill?.player ?? {}, 'signing')}
     <fieldset><legend>Controlli</legend><p class="note" id="cost" style="margin:0"></p><ul class="checks" id="checks"></ul></fieldset>
     ${rationaleHTML()}
@@ -789,6 +794,33 @@ function signingForm(prefill = null, proposalId = null) {
   });
   if (proposalId) dlg.dataset.proposal = proposalId;
   if (prefill) fillRationale(prefill.rationale);
+  wirePhotoReader(SIGNING_PHOTOS(), 1, fillPlayerFromCSV);
+}
+
+const SIGNING_PHOTOS = () => `Dalle immagini che ti mando (foto o screenshot di EA SPORTS FC 26) estrai i dati di UN SOLO giocatore, appena acquistato, e restituiscimi SOLO un CSV di due righe (intestazione e giocatore), senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;PlayStyles;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
+Regole:
+${PHOTO_COMMON}
+Le schermate possono essere quelle della rosa o quelle del mercato.
+${SQUAD_SCREENS}
+${MARKET_SCREENS}`;
+
+// Fills the signing form from what the photos say; the fields the photos do not show stay as they are.
+function fillPlayerFromCSV(csv) {
+  const p = parseTable(csv)[0];
+  if (!p) return 'Nelle foto non ho trovato un giocatore: prova con la scheda Attributi.';
+  const set = (id, v) => { if (v != null && v !== '' && $(`#${id}`)) $(`#${id}`).value = v; };
+  set('p-name', p.name); set('p-alt', p.altPositions); set('p-age', p.age); set('p-nat', p.nationality);
+  set('p-ovr', p.ovr); set('p-pot', p.potential); set('p-h', p.height); set('p-foot', p.foot);
+  if (POSITIONS.includes(p.position)) set('p-pos', p.position);
+  if (p.playStyles?.length) set('p-ps', p.playStyles.join(', '));
+  if (Object.keys(p.attributes ?? {}).length) {
+    const had = Object.fromEntries($$('#attrs .line').map((l) => [$('[data-k=name]', l).value.trim(), num($('[data-k=val]', l).value)]));
+    $('#attrs').innerHTML = Object.entries({ ...had, ...p.attributes }).filter(([k, v]) => k && v != null).map(([k, v]) => attrLine(k, v)).join('');
+  }
+  onInput?.($('#f'));
+  const chk = readingCheck(p);
+  return chk.warn ? `Compilato: ${p.name}. Da ricontrollare: ${chk.html.replace(/<[^>]+>/g, '')}.` : `Compilato: ${p.name}. Controlla i campi; costo, ingaggio e anni li metti tu.`;
 }
 
 function readOp() {
@@ -1122,20 +1154,39 @@ function candidateForm(x = null) {
   });
 }
 
+// What FC 26 (in Italian) writes on screen, mapped to the CSV columns. Shared by the ChatGPT instructions and the photo reader.
+const PHOTO_COMMON = `- Ruolo e ruoli alternativi: in alto a sinistra della scheda, es. "69 | CDC · CC · DC": 69 è l'OVR, CDC il Ruolo, gli altri (CC, DC) vanno in Ruoli alternativi separati da virgole. Sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT.
+- Nome: Iniziale. Cognome con le maiuscole normali (es. "SAMUEL / LEACH HOLM" diventa S. Leach Holm); i cognomi composti per intero. Se vedi solo il cognome scrivi solo quello.
+- Nazionalità dalla bandiera, come codice a tre lettere (ENG, SCO, WAL, NIR, IRL, NOR, SWE, NED, FRA…); vuota se non sei sicuro. Altezza: solo i centimetri. Piede: Destro o Sinistro (D = Destro, S = Sinistro).
+- Attributi: una colonna per ciascuno, con queste abbreviazioni (etichetta del gioco = colonna): Acceleraz.=Acc, Vel. scatto=VSc, Finalizzaz.=Fin, Pos. attacco=PosA, Pot. tiro=PotT, Tiri dist.=TirD, Rigori=Rig, Tiri al volo=Vol, Visione=Vis, Cross=Cro, Prec. puniz.=Pun, Pass. lungo=PasL, Pass. corto=PasC, Effetto=Eff, Agilità=Agi, Equilibrio=Equ, Reattività=Rea, Freddezza=Fre, Contr. palla=ConP, Dribbling=Dri, Intercettaz.=Int, Prec. testa=Tes, Lettura dif.=Let, Contr. piedi=ConD, Scivolata=Sciv, Elevazione=Ele, Resistenza=Res, Forza=For, Aggressività=Agg; portieri: Tuffo=Tuf, Presa=Pri, Rinvio=Rin, Riflessi=Rif, Piazzamento=Pia. Un giocatore di movimento ne ha 29.
+- Le foto sono fatte al televisore, spesso di sbieco: in ogni colonna i numeri possono stare un po' più in basso delle etichette. Abbina etichette e numeri per ordine (il primo numero della colonna è del primo attributo, il secondo del secondo…) e controlla che siano tanti quanti le etichette. Non abbinare per vicinanza.
+- Leggi solo il numero: ignora frecce, trattini, simboli +, stelle (Mosse abilità, Piede debole) e colori.
+- Lo stesso giocatore compare in più foto: unisci tutto in una sola riga per giocatore.
+- Se un numero è sfocato, riflesso o coperto lascia la cella vuota: non indovinare.`;
+const SQUAD_SCREENS = `Le schermate della rosa, di solito due per giocatore:
+- "Piani di crescita": a sinistra la lista, il giocatore è quello evidenziato (riquadro chiaro, con il cognome). In alto a destra c'è il nome del piano di crescita (es. Tornante offensivo), NON il nome del giocatore. Sotto: le sei medie (VELOCITÀ, TIRO, PASSAGGI, DRIBBLING, DIFESA, FISICO) e tutti gli attributi.
+- "Attributi" (scheda): OVR e ruoli, nome, bandiera, Età, Altezza e peso, Piede; nel Riepilogo le stesse sei medie.
+- Le sei medie vanno in Tot Vel, Tot Tir, Tot Pas, Tot Dri, Tot Dif, Tot Fis: servono a controllare gli attributi letti. Per i portieri lasciale vuote.
+- I "Progressi" del piano di crescita (es. 71 → 72) non sono il potenziale: lascia Potenziale vuoto se non è scritto altrove.
+- Gli stili di gioco della scheda sono solo icone senza nome: lascia vuota la colonna PlayStyles.
+- Ingaggio settimanale e Valore come numeri interi in euro, senza simboli; Durata come la mostra il gioco (es. 1a 11m). Se non ci sono le schermate delle finanze lasciali vuoti.`;
+const MARKET_SCREENS = `Le schede del mercato, di solito tre per giocatore, tutte con OVR, ruoli, nome, bandiera, "Età | Altezza | Piede" e lo stemma del club con la sua sigla:
+- "Stili di gioco": i nomi scritti sotto le icone, separati da virgole. Un'icona dorata (vedi la Legenda) è un PlayStyle+: aggiungi + al nome (es. Passaggio lungo+). Ignora i rombi vuoti (Sconosciuto).
+- "Tecnica": due colonne (Contr. palla, Cross, Dribbling, Finalizzaz., Prec. puniz., Prec. testa, Pass. lungo, Pass. corto; Lettura dif., Pot. tiro, Tiri dist., Contr. piedi, Scivolata, Tiri al volo, Effetto, Rigori).
+- "Fisico" e "Mentale": Acceleraz., Vel. scatto, Agilità, Equilibrio, Elevazione, Resistenza, Forza; Reattività, Aggressività, Freddezza, Intercettaz., Pos. attacco, Visione.
+- Club: la sigla sotto lo stemma (es. CAR) o il nome se è scritto. Campionato vuoto se non è scritto.
+- Prezzo (quanto chiede il club), Ingaggio settimanale e Valore come numeri interi in euro, solo se sono nelle foto; altrimenti vuoti.
+- Le sei medie (Tot Vel…Tot Fis) solo se c'è la schermata che le mostra; altrimenti vuote.`;
 const CAND_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;PlayStyles;VSc;Acc;For;Fin\nMario Rossi;ATT;AS;24;66;72;ENG;188;Destro;Exeter City;League One;450000;3500;Colpo di testa+, Rapido;70;68;75;71';
-const CAND_GPT = `Dalle immagini che ti mando (schede di giocatori di EA SPORTS FC 26 che sto valutando per il mercato) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;Valore;PlayStyles
+const CAND_GPT = `Dalle immagini che ti mando (foto o screenshot delle schede di giocatori di EA SPORTS FC 26 che sto valutando per il mercato) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Altezza;Piede;Club;Campionato;Prezzo;Ingaggio;Valore;PlayStyles;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
 Regole:
-- Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
-- Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
-- Prezzo (quanto chiede il club), Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 450000, 3500).
-- Altezza in centimetri. Piede: Destro o Sinistro.
-- Aggiungi una colonna per ogni attributo visibile con l'abbreviazione del gioco (es. VSc;Acc;For;Fin;Tes;Let;Rifl) e il valore numerico: servono per il fit di ruolo.
-- PlayStyles: i nomi come li mostra il gioco, separati da virgole; per un PlayStyle+ aggiungi + alla fine (es. Rapido+, Contrasto).
-- Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
+${PHOTO_COMMON}
+${MARKET_SCREENS}`;
 
 function candidateImportForm() {
-  const existing = new Map(S.candidates.filter((c) => c.status !== 'signed').map((c) => [norm(c.name), c]));
+  const open = S.candidates.filter((c) => c.status !== 'signed');
+  const old = (p) => matchByName(open, p.name);
   openDialog(`${head('Importa profili', 'Dalle foto delle schede dei giocatori o da un CSV. Poi il DS li mette in ordine.')}
     ${photoBlock()}
     <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
@@ -1150,10 +1201,10 @@ function candidateImportForm() {
     $('#t-go').disabled = true;
     const ok = await run(async () => {
       for (const p of list) {
-        const { wage, contractUntil, ...rest } = p;
+        const { wage, contractUntil, faces, ...rest } = p;
         const data = { ...rest, askingWage: wage };
-        const old = existing.get(norm(p.name));
-        if (old) await S.db.doc(`careers/${S.careerId}/candidates/${old.id}`).update(clean({ ...data, attributes: { ...(old.attributes ?? {}), ...data.attributes }, updatedAt: Date.now() }));
+        const was = old(p);
+        if (was) await S.db.doc(`careers/${S.careerId}/candidates/${was.id}`).update(clean({ ...data, name: was.name, attributes: { ...(was.attributes ?? {}), ...data.attributes }, updatedAt: Date.now() }));
         else await S.db.collection(`careers/${S.careerId}/candidates`).add(clean({ ...data, status: 'watch', window: S.career.window?.label, season: S.career.season?.number, at: Date.now(), by: S.uid }));
       }
     }, `${plural(list.length, 'candidato importato', 'candidati importati')}.`);
@@ -1164,7 +1215,7 @@ function candidateImportForm() {
     $('#t-go').disabled = !list.length || readOnly();
     $('#t-go').textContent = list.length ? `Importa ${list.length} candidati` : 'Importa';
     $('#t-prev').innerHTML = list.length
-      ? `<div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR</th><th>Altezza</th><th>Prezzo</th><th>Ingaggio</th><th>Fit</th></tr></thead><tbody>${list.slice(0, 12).map((p) => { const x = { ...p, askingWage: p.wage }; const f = fitFor(x, candidateSlot(x)); return `<tr><td>${esc(p.name)}${existing.has(norm(p.name)) ? '<span class="tag">aggiorna</span>' : ''}</td><td>${esc(p.position ?? '')}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}</td><td>${esc(p.height ?? '–')}</td><td>${money(p.askingFee)}</td><td>${money(p.wage)}</td><td>${f.score ?? '–'} ${esc(f.slot)}</td></tr>`; }).join('')}</tbody></table></div>`
+      ? `${checkNote(list)}<div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR</th><th>Altezza</th><th>Club</th><th>Prezzo</th><th>Fit</th><th>PlayStyles</th><th>Lettura</th></tr></thead><tbody>${list.slice(0, 30).map((p) => { const x = { ...p, askingWage: p.wage }; const f = fitFor(x, candidateSlot(x)); return `<tr><td>${esc(p.name)}${old(p) ? '<span class="tag">aggiorna</span>' : ''}</td><td>${esc(p.position ?? '')}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}</td><td>${esc(p.height ?? '–')}</td><td>${esc(p.fromClub ?? '')}</td><td>${money(p.askingFee)}</td><td>${f.score ?? '–'} ${esc(f.slot)}</td><td>${esc((p.playStyles ?? []).join(', '))}</td><td>${readingCheck(p).html}</td></tr>`; }).join('')}</tbody></table></div>`
       : (val('t-text') ? '<p class="note">Nessuna riga valida: servono almeno nome ed età.</p>' : '');
   });
   $('#t-file').addEventListener('change', async (e) => {
@@ -1174,7 +1225,7 @@ function candidateImportForm() {
     $('#t-text').value = await file.text();
     onInput?.($('#f'));
   });
-  wirePhotoReader(CAND_GPT);
+  wirePhotoReader(CAND_GPT, 3);
 }
 
 async function setCandidateStatus(id, status) {
@@ -1944,21 +1995,17 @@ const HEADERS = {
   value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'], contractLeft: ['durata', 'durata contratto', 'durata residua'],
   height: ['altezza', 'alt.', 'height'], foot: ['piede', 'foot'],
   playStyles: ['playstyles', 'playstyle', 'play styles', 'stili di gioco', 'stili'],
+  totPac: ['tot vel', 'tot velocita'], totSho: ['tot tir', 'tot tiro'], totPas: ['tot pas', 'tot passaggi'], totDri: ['tot dri', 'tot dribbling'], totDef: ['tot dif', 'tot difesa'], totPhy: ['tot fis', 'tot fisico'],
   askingFee: ['prezzo', 'prezzo richiesto', 'costo', 'cartellino', 'asking price', 'fee'], fromClub: ['club', 'squadra', 'team'], fromLeague: ['campionato', 'lega', 'league'],
 };
 const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(ATTR_ALIASES).map(([k, a]) => [norm(k), a])), ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])) };
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
 const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;VSc;For;PasC;Fin\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2a 11m;188;Destro;68;74;71;40';
-const GPT_PROMPT = `Dalle immagini che ti mando (schermate della rosa o dei giocatori di EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;PlayStyles
+const GPT_PROMPT = `Dalle immagini che ti mando (foto o screenshot delle schermate della rosa in EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;PlayStyles;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
 Regole:
-- Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
-- Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
-- Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 6500, 900000).
-- Durata: la durata residua del contratto come la mostra il gioco (es. 1a 11m). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
-- Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con l'abbreviazione del gioco (es. VSc;Acc;PasC;Fin;Tes;Let) e il valore numerico.
-- PlayStyles: i nomi come li mostra il gioco, separati da virgole; per un PlayStyle+ aggiungi + alla fine (es. Rapido+, Contrasto).
-- Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
+${PHOTO_COMMON}
+${SQUAD_SCREENS}`;
 
 function splitCSV(text) {
   text = String(text ?? '').replace(/^﻿/, '');
@@ -2014,6 +2061,35 @@ const parsePos = (s) => { const p = String(s ?? '').trim().toUpperCase(); return
 const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
+// The six summaries read on screen (only to check the attributes: never saved).
+const FACE_COLS = { totPac: 'Velocità', totSho: 'Tiro', totPas: 'Passaggi', totDri: 'Dribbling', totDef: 'Difesa', totPhy: 'Fisico' };
+function facesOf(o) {
+  const f = {};
+  for (const [k, stat] of Object.entries(FACE_COLS)) { const v = parseInt10(o[k]); if (v != null) f[stat] = v; }
+  return Object.keys(f).length ? f : undefined;
+}
+
+// How sure the import is of what was read: every attribute there, and the summaries adding up.
+const OUTFIELD_ATTRS = Object.keys(ATTR_ABBR).filter((a) => !ROLE_ATTRS.POR.includes(a));
+function readingCheck(p) {
+  const known = Object.keys(p.attributes ?? {});
+  if (!known.length) return { warn: false, html: '<span class="note">solo dati base</span>' };
+  const gk = p.position === 'POR';
+  const missing = (gk ? ROLE_ATTRS.POR : OUTFIELD_ATTRS).filter((a) => p.attributes[a] == null);
+  const { bad } = gk ? { bad: [] } : faceCheck(p.attributes, p.faces ?? {});
+  const parts = [
+    ...bad.map((b) => `${b.stat} ${b.read}, dai dettagli ${b.computed}`),
+    ...(missing.length ? [missing.length > 4 ? `mancano ${missing.length} attributi` : `manca ${missing.map((a) => ATTR_ABBR[a] ?? a).join(', ')}`] : []),
+  ];
+  return parts.length
+    ? { warn: true, html: `<span class="down">${esc(parts.join(' · '))}</span>` }
+    : { warn: false, html: `<span class="up">ok${p.faces && !gk ? ', medie tornano' : ''}</span>` };
+}
+const checkNote = (list) => {
+  const n = list.filter((p) => readingCheck(p).warn).length;
+  return n ? `<p class="note" style="margin:0 0 6px"><span class="down">${plural(n, 'giocatore da ricontrollare', 'giocatori da ricontrollare')}</span>: guarda la colonna Lettura, correggi i numeri nel testo e l'anteprima si aggiorna.</p>` : '';
+};
+
 function parseTable(text) {
   const rows = splitCSV(text);
   if (!rows.length) return [];
@@ -2040,6 +2116,7 @@ function parseTable(text) {
       askingFee: parseMoney(o.askingFee), fromClub: o.fromClub, fromLeague: o.fromLeague,
       playStyles: o.playStyles ? parsePlayStyles(o.playStyles) : undefined,
       attributes,
+      faces: facesOf(o),
     });
   }).filter((p) => p.name && p.age != null);
 }
@@ -2053,14 +2130,17 @@ async function copyText(text, okMsg) {
 // lands in the dialog's text box, so the usual preview is the check. More photos than one call takes are read in
 // turns, and the rows of the same player are merged.
 
-function photoBlock() {
+function photoBlock(title = 'Foto o screenshot delle schermate di FC', hint = 'Claude legge le schermate e scrive il CSV qui sotto.') {
   return `<div id="t-photo" hidden>
-    <label for="t-photos">Foto o screenshot delle schermate di FC<input type="file" id="t-photos" accept="image/jpeg,image/png,image/webp,image/gif" multiple></label>
-    <div class="row" style="align-items:center"><button type="button" id="t-read" disabled>Leggi le foto</button><span class="note" id="t-photo-note" style="flex:1 1 16em">Claude legge le schermate (lista, scheda, attributi) e scrive il CSV qui sotto.</span></div>
+    <label for="t-photos">${esc(title)}<input type="file" id="t-photos" accept="image/jpeg,image/png,image/webp,image/gif" multiple></label>
+    <div class="row" style="align-items:center"><button type="button" id="t-read" disabled>Leggi le foto</button><span class="note" id="t-photo-note" style="flex:1 1 16em">${esc(hint)}</span></div>
+    <p class="note" style="margin:0">Inquadra solo il televisore, il più dritto possibile: i numeri piccoli sono quelli che si sbagliano. Gli screenshot della PS5 si leggono meglio delle foto. Ingaggio, valore e contratto non sono in queste schermate: aggiornando un giocatore restano quelli già salvati.</p>
   </div>`;
 }
 
-function wirePhotoReader(instructions) {
+// `group`: photos per player (2 for the squad screens, 3 for the market ones), so a player's photos travel together.
+// `into`: where the CSV goes; by default the dialog's text box, with its preview.
+function wirePhotoReader(instructions, group = 1, into = null) {
   const box = $('#t-photo');
   if (!box || !S.sample?.limits) return;
   S.sample.limits().then((l) => {
@@ -2082,23 +2162,23 @@ function wirePhotoReader(instructions) {
     if (ctl) { ctl.abort(); return; }
     const files = [...($('#t-photos').files ?? [])];
     if (!files.length) return;
-    const max = Math.max(1, S.photoMax || 5);
+    const cap = Math.max(1, S.photoMax || 6);
+    const max = cap >= group ? cap - (cap % group) : cap;
     ctl = new AbortController();
     btn.textContent = 'Ferma';
-    let csv = val('t-text').trim();
+    let csv = into ? '' : val('t-text').trim();
     try {
       for (let i = 0; i < files.length; i += max) {
         const chunk = files.slice(i, i + max);
         note.textContent = files.length > max ? `Leggo le foto ${i + 1}-${i + chunk.length} di ${files.length}…` : 'Leggo le foto…';
         const { text } = await S.sample(`${instructions}
 
-Le immagini allegate sono ${chunk.length}: foto dello schermo o screenshot. Lo stesso giocatore può comparire in più immagini (lista della rosa, scheda, attributi): unisci tutto in una sola riga per giocatore. Rispondi solo con il CSV.`, { images: chunk, signal: ctl.signal, modelTier: 'default' });
+Le immagini allegate sono ${chunk.length}. Rispondi solo con il CSV.`, { images: chunk, signal: ctl.signal, modelTier: 'default' });
         csv = mergeCSV(csv, csvFromReply(text));
-        $('#t-text').value = csv;
-        onInput?.($('#f'));
+        if (!into) { $('#t-text').value = csv; onInput?.($('#f')); }
       }
       const rows = Math.max(0, splitCSV(csv).length - 1);
-      note.textContent = `Fatto: ${plural(rows, 'riga', 'righe')} nel CSV. Controlla l'anteprima: un numero letto male da una foto falsa i calcoli.`;
+      note.textContent = into ? into(csv) : `Fatto: ${plural(rows, 'riga', 'righe')} nel CSV. Controlla l'anteprima: un numero letto male da una foto falsa i calcoli.`;
     } catch (e) {
       note.textContent = {
         cancelled: 'Lettura fermata: quello che era già stato letto resta qui sotto.',
@@ -2131,16 +2211,16 @@ function mergeCSV(a, b) {
   for (const h of B[0]) if (!cols.some((c) => norm(c) === norm(h))) cols.push(h);
   const nameCol = cols.findIndex((c) => HEADERS.name.includes(norm(c)));
   const rows = [];
-  const byName = new Map();
   for (const [head, ...body] of [A, B]) {
     const at = head.map((h) => cols.findIndex((c) => norm(c) === norm(h)));
     for (const r of body) {
       const row = cols.map(() => '');
       r.forEach((v, i) => { if (at[i] >= 0) row[at[i]] = v; });
-      const key = nameCol >= 0 ? norm(row[nameCol]) : '';
-      const old = key && byName.get(key);
-      if (old) row.forEach((v, i) => { if (v && !old[i]) old[i] = v; });
-      else { rows.push(row); if (key) byName.set(key, row); }
+      const name = nameCol >= 0 ? row[nameCol] : '';
+      const old = name && rows.find((o) => namesMatch(o[nameCol], name));
+      if (!old) { rows.push(row); continue; }
+      row.forEach((v, i) => { if (v && !old[i]) old[i] = v; });
+      if (name.length > old[nameCol].length) old[nameCol] = name; // the fuller spelling: L. Rossi over ROSSI
     }
   }
   const cell = (v) => (/[;"\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
@@ -2148,7 +2228,8 @@ function mergeCSV(a, b) {
 }
 
 function importForm() {
-  const existing = new Map(active().map((p) => [norm(p.name), p]));
+  const squad = active();
+  const existing = { has: (name) => !!matchByName(squad, name), get: (name) => matchByName(squad, name) };
   openDialog(`${head('Importa la rosa', 'Dalle foto delle schermate di FC, da un file CSV o incollando righe copiate da un foglio di calcolo.')}
     ${photoBlock()}
     <label for="t-file">File CSV<input type="file" id="t-file" accept=".csv,text/csv,.txt,text/plain"></label>
@@ -2173,10 +2254,12 @@ function importForm() {
     const ok = await run(async () => {
       for (const [i, p] of list.entries()) {
         go.textContent = `Importo ${i + 1} di ${list.length}…`;
-        const old = existing.get(norm(p.name));
+        const old = existing.get(p.name);
         if (old && !update) { skipped++; continue; }
+        delete p.faces;
         if (old) {
-          await S.db.doc(`careers/${S.careerId}/players/${old.id}`).update(clean({ ...p, attributes: { ...(old.attributes ?? {}), ...p.attributes }, updatedAt: Date.now() }));
+          // The name stays as saved: the photos may spell it differently ("Leo Rossi" for "L. Rossi").
+          await S.db.doc(`careers/${S.careerId}/players/${old.id}`).update(clean({ ...p, name: old.name, attributes: { ...(old.attributes ?? {}), ...p.attributes }, updatedAt: Date.now() }));
           updated++;
         } else {
           await S.db.collection(`careers/${S.careerId}/players`).add(clean({ ...p, status: 'active', addedAs: 'squad', createdAt: Date.now(), by: S.uid }));
@@ -2193,14 +2276,14 @@ function importForm() {
     const list = parseTable(val('t-text'));
     const update = $('#t-update').checked;
     const go = $('#t-go');
-    const isOld = (p) => existing.has(norm(p.name));
+    const isOld = (p) => existing.has(p.name);
     const nNew = list.filter((p) => !isOld(p)).length;
     const nOld = list.length - nNew;
     go.disabled = !list.length || readOnly() || (!update && !nNew);
     go.textContent = list.length ? `Importa ${update ? list.length : nNew} giocatori` : 'Importa';
     $('#t-prev').innerHTML = list.length
-      ? `<p class="note" style="margin:0 0 6px">${plural(nNew, 'nuovo', 'nuovi')}${nOld ? `, ${nOld} già in rosa (${update ? 'aggiorno solo i campi presenti nel file' : 'li salto'})` : ''}.</p>
-        <div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Naz</th><th>Ingaggio</th><th>Contratto</th><th>Attributi</th></tr></thead><tbody>${list.slice(0, 12).map((p) => `<tr><td>${esc(p.name)}${isOld(p) ? '<span class="tag">già in rosa</span>' : ''}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td><td>${esc(p.nationality ?? '')}</td><td>${money(p.wage)}</td><td>${esc(p.contractUntil ?? '')}</td><td>${Object.keys(p.attributes ?? {}).length || ''}</td></tr>`).join('')}</tbody></table></div>${list.length > 12 ? `<p class="note">…e altri ${list.length - 12}.</p>` : ''}`
+      ? `${checkNote(list)}${nNew && nOld ? `<p class="note" style="margin:0 0 6px"><span class="down">${plural(nNew, 'giocatore non è', 'giocatori non sono')} in rosa</span>: se ${nNew === 1 ? 'è un acquisto nuovo registralo' : 'sono acquisti nuovi registrali'} con "Nuovo acquisto" (c'è anche lì "Compila dalle foto"), così ${nNew === 1 ? 'passa' : 'passano'} da budget, controlli e motivazione. Qui ${nNew === 1 ? 'verrebbe aggiunto' : 'verrebbero aggiunti'} come già in rosa.</p>` : ''}<p class="note" style="margin:0 0 6px">${plural(nNew, 'nuovo', 'nuovi')}${nOld ? `, ${nOld} già in rosa (${update ? 'aggiorno solo i campi presenti nel file' : 'li salto'})` : ''}.</p>
+        <div class="scroll"><table class="stack"><thead><tr><th>Nome</th><th>Ruolo</th><th>Età</th><th>OVR / POT</th><th>Naz</th><th>Ingaggio</th><th>Contratto</th><th>Lettura</th></tr></thead><tbody>${list.slice(0, 40).map((p) => `<tr><td>${esc(p.name)}${isOld(p) ? '<span class="tag">già in rosa</span>' : ''}</td><td>${esc(p.position)}</td><td>${esc(p.age)}</td><td>${esc(p.ovr ?? '–')}${p.potential ? ` / ${esc(p.potential)}` : ''}</td><td>${esc(p.nationality ?? '')}</td><td>${money(p.wage)}</td><td>${esc(p.contractUntil ?? '')}</td><td>${readingCheck(p).html}</td></tr>`).join('')}</tbody></table></div>${list.length > 40 ? `<p class="note">…e altri ${list.length - 40}.</p>` : ''}`
       : (val('t-text') ? '<p class="note">Nessuna riga valida: servono almeno nome ed età.</p>' : '');
   });
   $('#t-file').addEventListener('change', async (e) => {
@@ -2210,7 +2293,7 @@ function importForm() {
     $('#t-text').value = await file.text();
     onInput?.($('#f'));
   });
-  wirePhotoReader(GPT_PROMPT);
+  wirePhotoReader(GPT_PROMPT, 2);
 }
 
 // ---------- events ----------

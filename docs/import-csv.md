@@ -41,8 +41,20 @@ An optional `PlayStyles` column (also `Stili di gioco`) holds the player's PlayS
 
 ## From photos
 
-Both import dialogs (squad and market profiles) can read FC screenshots or photos of the screen directly: pick the
-images and press "Leggi le foto". They go to Claude on the viewer's own account, with the same instructions given for
-ChatGPT, and the CSV it writes lands in the text box, where the usual preview is the check before importing. More
-photos than one call accepts are read in turns; rows of the same player (list, profile, attributes) are merged into
-one, the first value read winning. The artifact declares `sample` with `images: true` for this.
+The squad import, the market profiles import and the signing form can read FC 26 screenshots or photos of the TV
+directly ("Leggi le foto", "Compila dalle foto"). The images go to Claude on the viewer's own account, with the same
+instructions given for ChatGPT, which describe the screens the group sends:
+
+- squad, two per player: "Piani di crescita" (the player is the highlighted row; the title is the growth plan, not the
+  name) with the six summaries and every attribute, and the "Attributi" card (OVR, roles, flag, age, height, foot);
+- market, three per player: "Stili di gioco" (names written under the icons, gold = PlayStyle+), "Tecnica", "Fisico"
+  and "Mentale"; on photos taken at an angle the numbers sit a little below their labels, so values are paired with
+  labels by order, not by distance.
+
+What was read is checked before anything is saved: the six summaries (Velocità, Tiro, Passaggi, Dribbling, Difesa,
+Fisico) are recomputed from the attributes with FC's weights (`FACE_STATS` in `app/dof.js`; read right, they agree within
+half a point) and every outfield player must have all 29 attributes. The preview's "Lettura" column names what does not
+add up. Rows of the same player are merged across photos and calls, and names match tolerantly ("L. Rossi", "Leo Rossi",
+"ROSSI"), so an update keeps the saved name. Wage, value and contract are not on these screens: an update leaves them as
+they are. A new signing goes through "Nuovo acquisto" (budget, checks, rationale), not through the squad import, which
+warns about players it does not find in the squad. The artifact declares `sample` with `images: true` for this.

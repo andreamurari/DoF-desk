@@ -751,6 +751,52 @@ export function readRanking(input, candidates) {
 }
 
 /** Finds a player by name: exact (ignoring case and accents), then by surname. */
+// FC's six summary ratings of an outfield player, from his detailed attributes, as the game computes them. Photos of
+// the screens show both, so a misread number shows up as a summary that does not add up.
+export const FACE_STATS = {
+  Velocità: { Accelerazione: 0.45, 'Velocità scatto': 0.55 },
+  Tiro: { Finalizzazione: 0.45, 'Tiri dalla distanza': 0.2, 'Potenza tiro': 0.2, 'Posizionamento in attacco': 0.05, Rigori: 0.05, 'Tiri al volo': 0.05 },
+  Passaggi: { 'Passaggio corto': 0.35, Visione: 0.2, Cross: 0.2, 'Passaggio lungo': 0.15, 'Precisione punizioni': 0.05, Effetto: 0.05 },
+  Dribbling: { Dribbling: 0.5, 'Controllo palla': 0.35, Agilità: 0.1, Equilibrio: 0.05 },
+  Difesa: { 'Lettura difensiva': 0.3, 'Contrasto in piedi': 0.3, Intercettazioni: 0.2, 'Precisione di testa': 0.1, Scivolata: 0.1 },
+  Fisico: { Forza: 0.5, Resistenza: 0.25, Aggressività: 0.2, Elevazione: 0.05 },
+};
+
+/** The summaries read on screen against those computed from the attributes read: { checked, bad: [{stat, read, computed}] }. */
+export function faceCheck(attributes = {}, faces = {}) {
+  const bad = [];
+  let checked = 0;
+  for (const [stat, w] of Object.entries(FACE_STATS)) {
+    const read = faces[stat];
+    if (read == null || Object.keys(w).some((a) => attributes[a] == null)) continue;
+    checked++;
+    const computed = Object.entries(w).reduce((sum, [a, k]) => sum + attributes[a] * k, 0);
+    // The game rounds to the nearest point: read right, the two are within half a point.
+    if (Math.abs(computed - read) > 0.6) bad.push({ stat, read, computed: Math.round(computed) });
+  }
+  return { checked, bad };
+}
+
+/** Same player under two spellings: "L. Rossi", "Luca Rossi" and "ROSSI" match; "L. Rossi" and "T. Rossi" do not. */
+export function namesMatch(a, b) {
+  const split = (s) => norm(s).replace(/\./g, '. ').split(/\s+/).filter(Boolean);
+  const x = split(a);
+  const y = split(b);
+  if (!x.length || !y.length) return false;
+  if (x.join(' ') === y.join(' ')) return true;
+  if (x[x.length - 1] !== y[y.length - 1]) return false;
+  // Same surname: the first names, where both are there, must start with the same letter.
+  return x.length === 1 || y.length === 1 || x[0][0] === y[0][0];
+}
+
+/** The one item of `list` whose name is the same player as `name`, or null when none or more than one is. */
+export function matchByName(list, name) {
+  const exact = list.filter((p) => norm(p.name) === norm(name));
+  if (exact.length) return exact.length === 1 ? exact[0] : null;
+  const like = list.filter((p) => namesMatch(p.name, name));
+  return like.length === 1 ? like[0] : null;
+}
+
 export function findPlayer(players, name) {
   const n = norm(name);
   if (!n) return { player: null, candidates: [] };

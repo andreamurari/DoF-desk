@@ -1116,7 +1116,39 @@ function candidateCard(x) {
       </div>
       ${isOpen ? `<button type="submit" class="main"${dis()}>Preso: registra l'acquisto</button>` : '<span></span>'}
     </div>`,
-  () => signFromCandidate(x));
+  () => (S.sample ? outcomeForm(x) : signFromCandidate(x)));
+}
+
+// The outcome of a search, as the group brings it: who, and the final figures agreed in FC. The DoF writes the
+// rationale and registers the signing; "Compila a mano" keeps the full form.
+function outcomeForm(x) {
+  const sr = x.search ?? {};
+  const loan = !!x.loan;
+  const fee = loan ? 0 : sr.cap?.fee ?? x.askingFee ?? '';
+  openDialog(`${head(`Preso: ${x.name}`, sr.label ? `${sr.rank ? `${sr.rank}ª scelta` : 'Profilo'} della ricerca "${sr.label}". Metti le cifre finali concordate in FC: la motivazione la scrive il DS e registra l'acquisto.` : "Metti le cifre finali concordate in FC: la motivazione la scrive il DS e registra l'acquisto.")}
+    <div class="grid">
+      ${select('x-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata']], loan ? 'loanIn' : fee === 0 ? 'free' : 'transfer')}
+      ${field('x-fee', 'Cartellino (€)', fee, 'type="number" min="0" inputmode="numeric"')}
+      ${field('x-wage', 'Ingaggio a settimana (€)', sr.cap?.wage ?? x.askingWage ?? '', 'type="number" min="0" inputmode="numeric" required')}
+      ${field('x-years', 'Anni di contratto', sr.cap?.years ?? '', 'type="number" min="1" max="5" inputmode="numeric"')}
+    </div>
+    <label for="x-note">Qualcosa da sapere sulla trattativa (facoltativo)<input id="x-note" autocomplete="off" placeholder="es. clausola di rivendita del 20%, preso all'ultimo giorno"></label>
+    <div class="foot"><button type="button" class="quiet" id="x-manual">Compila a mano</button><button type="submit" class="main"${dis()}>Registra con la motivazione del DS</button></div>`,
+  () => {
+    const kind = val('x-kind');
+    const fee = kind === 'transfer' ? num(val('x-fee')) : 0;
+    const wage = num(val('x-wage'));
+    const years = num(val('x-years'));
+    if (wage == null) { toast("Metti l'ingaggio settimanale concordato."); return; }
+    if (kind === 'transfer' && fee == null) { toast('Metti il costo del cartellino.'); return; }
+    if (kind !== 'loanIn' && years == null) { toast('Metti gli anni di contratto.'); return; }
+    const what = { transfer: 'acquisto', free: 'svincolato', loanIn: 'prestito in entrata' }[kind];
+    const terms = [kind === 'transfer' ? `cartellino ${fee} €` : '', `ingaggio ${wage} € a settimana`, years != null ? `${years} anni di contratto` : ''].filter(Boolean).join(', ');
+    closeDialog();
+    sendToDof(`Esito${sr.label ? ` della ricerca "${sr.label}"` : ''}: abbiamo preso ${x.name}${sr.rank ? ` (${sr.rank}ª scelta)` : ''}, ${what}: ${terms}.${val('x-note') ? ` ${val('x-note')}.` : ''} È già fatto in FC: registralo tu (concluso) con la tua motivazione.`);
+    toast('Il DS scrive la motivazione e registra l\'acquisto: segui la chat.');
+  });
+  $('#x-manual').addEventListener('click', () => signFromCandidate(x));
 }
 
 // Bought in the game without going through the chat: the signing form opens with the candidate's data, the cap (or
@@ -1737,7 +1769,7 @@ const dofText = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 
 function msgsHTML() {
   const list = S.chat.map((m) => (m.role === 'assistant'
-    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
+    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.registered?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Registrato</span>: ${m.registered.map((x) => `${esc(x.name)} (${esc(KIND[x.kind] ?? x.kind)})`).join(', ')}. Si annulla da Decisioni.</p>` : ''}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
     : `<div class="msg user"><small>${esc(nameOf(m.by))}</small>${esc(m.text)}</div>`));
   if (S.dof.pendingText) list.push(`<div class="msg user"><small>tu</small>${esc(S.dof.pendingText)}</div>`);
   if (S.dof.busy) list.push(`<div class="msg ds"><small>DS</small>${S.dof.streaming ? dofText(S.dof.streaming) : '<span class="note">Sta pensando…</span>'}</div>`);
@@ -1833,7 +1865,7 @@ let chatFrame = 0;
 const scheduleChat = () => { if (!chatFrame) chatFrame = requestAnimationFrame(() => { chatFrame = 0; renderChat(); }); };
 
 // The tool the DoF calls when a decision is taken: rules first, then a card to confirm.
-async function proposeFromDof(input, created) {
+async function proposeFromDof(input, created, done = []) {
   const r = readProposal(input, S.players, S.candidates);
   if (r.error) return { esito: 'respinta', problema: r.error };
   const pr = r.proposal;
@@ -1847,6 +1879,15 @@ async function proposeFromDof(input, created) {
     };
   }
   const cost = proposalCost(pr);
+  // A deal the group already closed in FC: registered at once, with the DoF's rationale (undo is under Decisioni).
+  if (input.concluso === true) {
+    const ok = SIGNING_KINDS.includes(pr.kind)
+      ? await commitSigning(pr.player, pr.op, pr.rationale)
+      : player(pr.playerId) ? await commitDecision(player(pr.playerId), pr.d, pr.rationale) : false;
+    if (!ok) return { esito: 'non registrata', problema: 'Il salvataggio non è riuscito: riprova o fallo registrare a mano.' };
+    done.push({ name: pr.playerName, kind: pr.kind });
+    return { esito: 'registrata', effetto_sul_budget: costLine(cost), indicazioni_superate: v.warnings.map((w) => w.message) };
+  }
   try {
     const ref = await S.db.collection(`careers/${S.careerId}/proposals`).add(clean({ ...pr, status: 'pending', cost, by: S.uid, at: Date.now() }));
     created.push(ref.id);
@@ -1873,12 +1914,13 @@ async function sendToDof(text, { shown } = {}) {
   renderDof();
   const created = [];
   const noted = [];
+  const done = [];
   try {
     await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text: display, by: S.uid, at: Date.now() });
     S.dof.pendingText = '';
     const out = await S.sample(prompt, {
       tools: [
-        { ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created) },
+        { ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created, done) },
         { ...RANKING_TOOL, execute: (input) => saveRankingFromDof(input) },
         { ...NOTEBOOK_TOOL, execute: (input) => saveNotebook(input, noted) },
       ],
@@ -1887,9 +1929,9 @@ async function sendToDof(text, { shown } = {}) {
       modelTier: 'default',
       cache: false,
     });
-    const answer = (out?.text ?? '').trim() || (created.length ? 'Ho preparato la proposta: confermala qui sopra.' : '');
+    const answer = (out?.text ?? '').trim() || (done.length ? 'Ho registrato l\'operazione.' : created.length ? 'Ho preparato la proposta: confermala qui sopra.' : '');
     if (answer && S.careerId === careerId) {
-      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, notes: noted, at: Date.now() }));
+      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, notes: noted, registered: done, at: Date.now() }));
     }
   } catch (e) {
     if (e?.name === 'AbortError' || S.dof.abort?.signal.aborted) toast('Risposta del DS interrotta.');

@@ -238,7 +238,7 @@ MERCATO
 - Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno penalità per gli attributi indispensabili sotto soglia, per l'altezza fuori range, per il ruolo non naturale e, sulle fasce, per il piede opposto. Lo trovi accanto a ogni candidato e, per la rosa, in FORMAZIONE MIGLIORE PER FIT e ALTERNATIVE PER RUOLO. Quando citi un fit scrivi sempre "fit 69", mai il numero da solo, e per la rosa parti dalla formazione: lì ogni giocatore occupa un solo ruolo. Il fit è un punto di partenza: se un dato che il codice non pesa (PlayStyles, piede, potenziale, età) cambia il giudizio, dillo. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
 - PlayStyles: li trovi accanto ai giocatori e ai profili (un PlayStyle+ finisce con +). Il fit del codice non li conta: valutali tu rispetto al ruolo e all'identità tattica (per esempio, per la torre contano quelli aerei e di forza, per i braccetti quelli di velocità e anticipo) e citali nel perché quando spostano la classifica. Un PlayStyle+ utile al ruolo vale qualche punto di fit; uno che non serve al ruolo non vale nulla.
 - Se ha senso, dai a un profilo un tetto (cartellino e ingaggio oltre i quali si passa al successivo). Segna "sconsigliato" chi non prenderesti comunque: resta in fondo. Il codice controlla ogni profilo non sconsigliato sulle regole fisse e sul budget, al prezzo richiesto o al tetto: se uno non si può comprare, la classifica torna indietro con il motivo.
-- La trattativa la fanno in FC senza di te: scendono nella lista e prendono il primo che riescono. In chat ti portano solo l'esito (chi hanno preso, cartellino, ingaggio, anni). Non chiedere i passaggi della trattativa. Con l'esito proponi subito l'acquisto con proponi_decisione e le cifre reali: le ragioni partono da quelle della classifica; se hanno preso il 2° o il 3°, di' cosa cambia rispetto al preferito. Registrato l'acquisto, la ricerca si chiude e gli altri profili vengono scartati.
+- La trattativa la fanno in FC senza di te: scendono nella lista e prendono il primo che riescono. In chat ti portano solo l'esito (chi hanno preso, cartellino, ingaggio, anni). Non chiedere i passaggi della trattativa. Con l'esito registra subito l'acquisto: proponi_decisione con concluso: true e le cifre reali, senza cambiarle. La motivazione la scrivi tu: ragioni concrete legate ai numeri (fit con il numero, attributi chiave, PlayStyles utili, prezzo e ingaggio rispetto al tetto, posto nella classifica della ricerca), un nonostante per ogni indicazione che l'operazione supera, la forma breve. Se hanno preso il 2° o il 3°, di' cosa cambia rispetto al preferito. Se lo strumento risponde con motivazioni mancanti, aggiungile e richiamalo; se ci sono vincoli violati, non si registra: spiega agli utenti che cosa blocca. Registrato l'acquisto, la ricerca si chiude e gli altri profili vengono scartati; in chat riassumi in due righe che cosa hai registrato e perché.
 - Se non riescono a prendere nessuno, consiglia se aprire una nuova ricerca e con quale profilo.
 
 STAGIONE
@@ -597,7 +597,7 @@ export const SIGNING_KINDS = ['transfer', 'free', 'loanIn', 'promotion'];
 
 export const PROPOSAL_TOOL = {
   name: 'proponi_decisione',
-  description: "Propone una decisione di mercato presa con l'allenatore. Il codice controlla le regole del club: se passa, crea una scheda che un utente conferma; altrimenti risponde con i vincoli violati o le motivazioni mancanti da correggere. Le cifre sono in euro, senza simboli; gli ingaggi sono settimanali.",
+  description: "Propone una decisione di mercato, o registra un'operazione che gli utenti hanno già concluso in FC (concluso: true). Il codice controlla le regole del club: se passa, la registra (concluso) o crea una scheda che un utente conferma; altrimenti risponde con i vincoli violati o le motivazioni mancanti da correggere. Le cifre sono in euro, senza simboli; gli ingaggi sono settimanali.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -622,6 +622,7 @@ export const PROPOSAL_TOOL = {
       club: { type: 'string', description: 'Cessione o prestito in uscita: club di destinazione.' },
       costo_svincolo: { type: 'number', description: 'Svincolo: quanto costa liberare il giocatore.' },
       colpo_stagionale: { type: 'boolean', description: "Solo se l'ingaggio supera il tetto e approvi tu il colpo stagionale." },
+      concluso: { type: 'boolean', description: "true solo se gli utenti ti hanno detto che l'operazione è già fatta in FC, con queste cifre: viene registrata subito, senza conferma (si può annullare). Altrimenti false: diventa una proposta da confermare." },
       ragioni: {
         type: 'array', minItems: 1,
         items: { type: 'object', properties: { tipo: { type: 'string', enum: REASON_TYPES }, testo: { type: 'string' } }, required: ['tipo', 'testo'] },

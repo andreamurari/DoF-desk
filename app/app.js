@@ -1043,10 +1043,21 @@ function candidateRow(x, ranked, kit = null) {
 
 const CAND_HEAD = (ranked) => `<thead><tr>${ranked ? '<th>#</th>' : ''}<th>Candidato</th><th>Età</th><th>OVR / POT</th><th>Fit (vs rosa)</th><th>Altezza</th><th>Chiede</th></tr></thead>`;
 
+// Before the analysis: how fresh the squad, its statistics and the table are.
+function sessionStatus() {
+  const act = active();
+  const last = Math.max(0, ...act.map((p) => p.updatedAt ?? p.createdAt ?? 0));
+  const withStats = act.filter((p) => p.stats && p.stats.season === S.career.season?.number).length;
+  const rep = seasonReports()[0];
+  return `<p class="note" style="margin:6px 0 0">Per l'analisi: rosa ${act.length ? `aggiornata il ${fmtDate(last)}` : 'vuota'} · statistiche della stagione per ${withStats} su ${act.length} · ${rep ? `classifica del ${fmtDate(rep.at)}` : 'nessuna classifica di questa stagione'}.
+    <button type="button" class="quiet" data-act="paste" style="padding:0 4px;min-height:0"${dis()}>Aggiorna la rosa</button>
+    <button type="button" class="quiet" data-act="standings" style="padding:0 4px;min-height:0"${dis()}>Classifica</button></p>`;
+}
+
 function marketHTML() {
   const c = S.career;
   const open = openCandidates();
-  const searches = openSearches().map((s) => ({ s, list: open.filter((x) => x.search?.id === s.id).sort((a, b) => a.search.rank - b.search.rank) }));
+  const searches = openSearches().sort((a, b) => (a.identikit?.priority ?? 99) - (b.identikit?.priority ?? 99)).map((s) => ({ s, list: open.filter((x) => x.search?.id === s.id).sort((a, b) => a.search.rank - b.search.rank) }));
   const loose = open.filter((x) => !x.search?.id || !searches.some((g) => g.s.id === x.search.id));
   // Profiles not ranked yet that belong to an open identikit (same role) show under it.
   for (const g of searches) g.arrived = g.list.length ? [] : loose.filter((x) => identikitFor(x, S.searches)?.id === g.s.id);
@@ -1061,16 +1072,17 @@ function marketHTML() {
   const canAsk = loose.length && S.sample && !readOnly();
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
-      <div><h2 style="margin:0">Mercato</h2><p class="note" style="margin:4px 0 0">${esc(WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra')} · budget residuo ${money(c.window?.budgetRemaining)}</p></div>
+      <div><h2 style="margin:0">Mercato</h2><p class="note" style="margin:4px 0 0">${esc(WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra')} · budget residuo ${money(c.window?.budgetRemaining)}</p>${sessionStatus()}</div>
       <div class="row">
-        <button type="button" class="main" data-act="identikit-ask"${S.sample && !readOnly() ? '' : ' disabled'}>Chiedi un identikit</button>
+        <button type="button" class="main" data-act="dof-quick" data-q="analisi"${S.sample && !readOnly() && !S.dof.busy ? '' : ' disabled'}>Analisi e identikit</button>
+        <button type="button" data-act="identikit-ask"${S.sample && !readOnly() ? '' : ' disabled'}>Un identikit</button>
         <button type="button" data-act="cand-import"${dis()}>Importa profili</button>
         <button type="button" data-act="cand-new"${dis()}>Nuovo profilo</button>
         <button type="button" class="quiet" data-act="window-close"${dis()}>Chiudi la finestra</button>
       </div>
     </div>
     ${searches.map(({ s, list, arrived }) => `<div style="margin-top:18px">
-        <div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(s.label)} <span class="note">${esc(SLOT_BY_ID_APP(s.slot)?.label ?? s.slot)}</span></h3>
+        <div class="row" style="justify-content:space-between"><h3 style="margin:0">${s.identikit?.priority ? `<span class="tag" style="margin:0 6px 0 0">priorità ${esc(s.identikit.priority)}</span>` : ''}${esc(s.label)} <span class="note">${esc(SLOT_BY_ID_APP(s.slot)?.label ?? s.slot)}</span></h3>
         <button type="button" class="quiet" data-act="search-close" data-id="${esc(s.id)}"${dis()}>${list.length ? 'Non preso nessuno: chiudi' : 'Chiudi la ricerca'}</button></div>
         ${s.identikit ? `<div class="card" style="margin:6px 0">
           <p style="margin:0"><b>Identikit del DS</b> · ${esc(s.identikit.why)}</p>
@@ -1090,7 +1102,7 @@ function marketHTML() {
         ${byRole.map(({ slot, list }) => `<p class="note" style="margin:10px 0 4px"><b>${esc(slot.label)}</b> ${slot.height[0]}-${slot.height[1]} cm · in rosa: ${mine(slot.id)}</p>
         <div class="scroll"><table class="stack">${CAND_HEAD(false)}<tbody>${list.map((x) => candidateRow(x, false)).join('')}</tbody></table></div>`).join('')}
       </div>` : ''}
-    ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessuna ricerca aperta</h3><p>Come funziona: 1) "Chiedi un identikit": il DS dice che giocatore serve e con quali requisiti cercarlo in FC; 2) cercate 4-5 profili e importateli (anche dalle foto); 3) il DS li mette in ordine; 4) comprate il primo che riuscite e premete "Preso" con le cifre finali: il DS scrive la motivazione e registra l'acquisto.</p></div>` : ''}
+    ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessuna ricerca aperta</h3><p>Come funziona: 1) aggiornate la rosa intera con le statistiche ("Importa CSV", anche dalle foto) e la classifica; 2) "Analisi e identikit": il DS trova i punti deboli e per ognuno vi dà un identikit con cui cercare in FC; 3) per ogni identikit cercate 4-5 alternative e importatele (anche dalle foto); 4) il DS le mette in ordine; 5) comprate la prima che riuscite e premete "Preso" con le cifre finali: il DS scrive la motivazione e registra l'acquisto.</p></div>` : ''}
     <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo non naturale (*). Accanto, la differenza con il migliore in rosa per quel ruolo.</p>
     ${closed.length ? `<details><summary>Ricerche chiuse (${closed.length})</summary><ul class="log">${closed.map((s) => `<li><time>${s.closedAt ? fmtDate(s.closedAt) : ''}</time><div><b>${esc(s.label)}</b><p>${s.signed ? `preso ${esc(s.signed)}` : 'nessuno preso'}</p></div></li>`).join('')}</ul></details>` : ''}
   </section>`;
@@ -1234,7 +1246,8 @@ const PHOTO_COMMON = `- Ruolo e ruoli alternativi: in alto a sinistra della sche
 - Leggi solo il numero: ignora frecce, trattini, simboli +, stelle (Mosse abilità, Piede debole) e colori.
 - Lo stesso giocatore compare in più foto: unisci tutto in una sola riga per giocatore.
 - Se un numero è sfocato, riflesso o coperto lascia la cella vuota: non indovinare.`;
-const SQUAD_SCREENS = `Le schermate della rosa, di solito due per giocatore:
+const SQUAD_SCREENS = `Le statistiche: dalla schermata delle statistiche della rosa (la lista dei giocatori con partite giocate, gol, assist, voto medio, porte inviolate per i portieri) prendi solo i numeri della stagione in corso e mettili in Presenze, Gol, Assist, Voto medio (con la virgola, es. 6,8) e Porta inviolata. Una foto di questa lista vale per tutti i giocatori che mostra.
+Le schermate della rosa, di solito due per giocatore:
 - "Piani di crescita": a sinistra la lista, il giocatore è quello evidenziato (riquadro chiaro, con il cognome). In alto a destra c'è il nome del piano di crescita (es. Tornante offensivo), NON il nome del giocatore. Sotto: le sei medie (VELOCITÀ, TIRO, PASSAGGI, DRIBBLING, DIFESA, FISICO) e tutti gli attributi.
 - "Attributi" (scheda): OVR e ruoli, nome, bandiera, Età, Altezza e peso, Piede; nel Riepilogo le stesse sei medie.
 - Le sei medie vanno in Tot Vel, Tot Tir, Tot Pas, Tot Dri, Tot Dif, Tot Fis: servono a controllare gli attributi letti. Per i portieri lasciale vuote.
@@ -1347,7 +1360,15 @@ async function saveIdentikitFromDof(input, kits = []) {
     return { esito: 'non salvato', problema: errText(err) };
   }
   kits.push(r.label);
-  return { esito: same ? `identikit della ricerca "${r.label}" aggiornato` : `ricerca "${r.label}" aperta con l'identikit`, identikit: identikitLines(k) };
+  const capCost = (kk) => (kk?.cap ? R.operationCost({ fee: kk.cap.fee ?? 0, wage: kk.cap.wage ?? 0 }) : 0);
+  const others = openSearches().filter((x) => x.identikit && norm(x.label) !== norm(r.label));
+  const total = capCost(k) + others.reduce((t, x) => t + capCost(x.identikit), 0);
+  const budget = S.career.window?.budgetRemaining ?? 0;
+  return {
+    esito: same ? `identikit della ricerca "${r.label}" aggiornato` : `ricerca "${r.label}" aperta con l'identikit`, identikit: identikitLines(k),
+    tetti_aperti: `${money(total)} in tutto (${others.length + 1} identikit) su ${money(budget)} di budget`,
+    ...(total > budget ? { attenzione: 'I tetti degli identikit aperti superano il budget insieme: abbassane qualcuno o di\' quale ha la precedenza.' } : {}),
+  };
 }
 
 async function saveRankingFromDof(input) {
@@ -1788,7 +1809,7 @@ const BACKUP_LABEL = { players: 'giocatori', events: 'decisioni', chat: 'messagg
 
 const QUICK = {
   mercato: "Metti in ordine di preferenza i profili da ordinare, una ricerca per ruolo con classifica_candidati (se c'è un identikit, con lo stesso nome della ricerca): confrontali con chi abbiamo e con l'identikit (fit, fisico, età, costo sul budget), dai un tetto dove serve e segna chi sconsigli.",
-  analisi: "Fai l'analisi di inizio finestra, breve e operativa: lacune per ruolo rispetto al nostro modulo (tenendo conto della classifica, se c'è), chi cederesti e perché, i contratti da rinnovare o da lasciare scadere, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
+  analisi: "Inizia la sessione di mercato: rosa, statistiche e classifica sono quelle aggiornate che vedi. Individua i punti deboli della squadra con i numeri (fit nella formazione migliore, statistiche della stagione, gol fatti e subiti rispetto al campionato, età, contratti). Per ogni punto debole da coprire in questa finestra definisci un identikit con definisci_identikit, con la priorità; la somma dei tetti deve stare nel budget. In chat, breve: i punti deboli, gli identikit in ordine di priorità, chi cederesti o lasceresti scadere e perché, i contratti da rinnovare.",
   bilancio: "Fai il bilancio della stagione fin qui partendo dall'ultima classifica: risultato rispetto alle attese, attacco e difesa rispetto al campionato e chi ha inciso, e cosa cambia per mercato, rinnovi e cessioni.",
 };
 
@@ -1796,9 +1817,9 @@ function dofSkeleton() {
   return `<div class="row" style="justify-content:space-between;margin-bottom:8px">
       <h2 id="dof-title" style="margin:0">Il DS</h2>
       <div class="row">
-        <button type="button" data-act="dof-quick" data-q="analisi">Analisi di inizio finestra</button>
+        <button type="button" data-act="dof-quick" data-q="analisi">Analisi e identikit</button>
         <button type="button" class="quiet" data-act="dof-quick" data-q="bilancio" id="dof-bilancio" hidden>Bilancio stagione</button>
-        <button type="button" class="quiet" data-act="standings">Classifica di metà stagione</button>
+        <button type="button" class="quiet" data-act="standings">Classifica</button>
         <button type="button" class="quiet" data-act="paste-convo">Incolla una conversazione</button>
       </div>
     </div>
@@ -2050,7 +2071,8 @@ Una riga per squadra, nell'ordine della classifica (G giocate, V vinte, N paregg
 
 function standingsForm() {
   const c = S.career;
-  openDialog(`${head('Classifica di metà stagione', 'Per il mercato invernale: il DS la riceve in ogni messaggio. Quella finale va in "Chiudi la stagione".')}
+  openDialog(`${head('Classifica', 'Il DS la riceve in ogni messaggio: mandatela aggiornata prima dell\'analisi di mercato. Quella finale va in "Chiudi la stagione".')}
+    ${photoBlock('Foto o screenshot della classifica', 'Claude legge la classifica e la scrive qui sotto.')}
     <div class="grid">${select('s-phase', 'Momento', [['mid', 'Metà stagione'], ['end', 'Fine stagione'], ['other', 'Altro momento']], 'mid')}</div>
     <label for="s-file">File CSV<input type="file" id="s-file" accept=".csv,text/csv,.txt,text/plain"></label>
     <label for="s-text">Oppure incolla la classifica<textarea id="s-text" rows="8" placeholder="Pos;Squadra;G;V;N;P;GF;GS;Pt&#10;1;Club A;23;15;5;3;40;18;50"></textarea></label>
@@ -2097,6 +2119,12 @@ function standingsForm() {
     $('#s-text').value = await file.text();
     onInput?.($('#f'));
   });
+  wirePhotoReader(TABLE_GPT, 1, (csv) => {
+    $('#s-text').value = csv;
+    onInput?.($('#f'));
+    const n = readStandings(splitCSV(csv)).length;
+    return n ? `Lette ${plural(n, 'squadra', 'squadre')}: controlla punti e gol, poi scegli la tua squadra.` : 'Nella foto non ho trovato una classifica leggibile.';
+  });
 }
 
 // ---------- import: CSV file or pasted table ----------
@@ -2110,6 +2138,8 @@ const HEADERS = {
   value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'], contractLeft: ['durata', 'durata contratto', 'durata residua'],
   height: ['altezza', 'alt.', 'height'], foot: ['piede', 'foot'],
   playStyles: ['playstyles', 'playstyle', 'play styles', 'stili di gioco', 'stili'],
+  apps: ['presenze', 'pres', 'partite', 'pg', 'apps', 'appearances'], goals: ['gol', 'reti', 'goals'], assists: ['assist', 'ass', 'assists'],
+  rating: ['voto', 'voto medio', 'media voto', 'rating', 'avg rating'], cleanSheets: ['porta inviolata', 'porte inviolate', 'clean sheet', 'clean sheets', 'cs'],
   totPac: ['tot vel', 'tot velocita'], totSho: ['tot tir', 'tot tiro'], totPas: ['tot pas', 'tot passaggi'], totDri: ['tot dri', 'tot dribbling'], totDef: ['tot dif', 'tot difesa'], totPhy: ['tot fis', 'tot fisico'],
   askingFee: ['prezzo', 'prezzo richiesto', 'costo', 'cartellino', 'asking price', 'fee'], fromClub: ['club', 'squadra', 'team'], fromLeague: ['campionato', 'lega', 'league'],
 };
@@ -2117,7 +2147,7 @@ const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(ATTR_ALIASES).map(([k
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
 const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;VSc;For;PasC;Fin\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2a 11m;188;Destro;68;74;71;40';
 const GPT_PROMPT = `Dalle immagini che ti mando (foto o screenshot delle schermate della rosa in EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione, seguita dalle colonne degli attributi:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;PlayStyles;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;PlayStyles;Presenze;Gol;Assist;Voto medio;Porta inviolata;Tot Vel;Tot Tir;Tot Pas;Tot Dri;Tot Dif;Tot Fis
 Regole:
 ${PHOTO_COMMON}
 ${SQUAD_SCREENS}`;
@@ -2178,6 +2208,14 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // The six summaries read on screen (only to check the attributes: never saved).
 const FACE_COLS = { totPac: 'Velocità', totSho: 'Tiro', totPas: 'Passaggi', totDri: 'Dribbling', totDef: 'Difesa', totPhy: 'Fisico' };
+// The season's numbers (presenze, gol, assist, voto medio, porte inviolate): saved with the season they belong to.
+function statsOf(o) {
+  const rating = o.rating != null && o.rating !== '' ? parseFloat(String(o.rating).replace(',', '.')) : null;
+  const st = { apps: parseInt10(o.apps), goals: parseInt10(o.goals), assists: parseInt10(o.assists), cleanSheets: parseInt10(o.cleanSheets), rating: Number.isFinite(rating) ? rating : null };
+  for (const k of Object.keys(st)) if (st[k] == null) delete st[k];
+  return Object.keys(st).length ? st : undefined;
+}
+
 function facesOf(o) {
   const f = {};
   for (const [k, stat] of Object.entries(FACE_COLS)) { const v = parseInt10(o[k]); if (v != null) f[stat] = v; }
@@ -2232,6 +2270,7 @@ function parseTable(text) {
       playStyles: o.playStyles ? parsePlayStyles(o.playStyles) : undefined,
       attributes,
       faces: facesOf(o),
+      stats: statsOf(o),
     });
   }).filter((p) => p.name && p.age != null);
 }
@@ -2372,6 +2411,7 @@ function importForm() {
         const old = existing.get(p.name);
         if (old && !update) { skipped++; continue; }
         delete p.faces;
+        if (p.stats) p.stats = { ...p.stats, season: S.career.season?.number, at: Date.now() };
         if (old) {
           // The name stays as saved: the photos may spell it differently ("Leo Rossi" for "L. Rossi").
           await S.db.doc(`careers/${S.careerId}/players/${old.id}`).update(clean({ ...p, name: old.name, attributes: { ...(old.attributes ?? {}), ...p.attributes }, updatedAt: Date.now() }));

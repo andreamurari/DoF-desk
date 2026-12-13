@@ -382,3 +382,14 @@ describe('identikit', () => {
     assert.equal(identikitFor({ slot: 'ATT-D' }, searches), null);
   });
 });
+
+describe('season statistics in the prompt', () => {
+  test('a player line carries the numbers of the season they belong to', () => {
+    assert.equal(dof.statsText({ stats: { apps: 23, goals: 5, assists: 3, rating: 6.9, season: 3 } }), 'statistiche stagione 3: 23 presenze, 5 gol, 3 assist, voto medio 6,9');
+    assert.equal(dof.statsText({}), '');
+  });
+  test('the identikit keeps its priority', () => {
+    const r = dof.readIdentikit({ ricerca: 'Torre', ruolo_obiettivo: 'ATT-D', perche: 'nessuno sopra 186 cm', priorita: 1 });
+    assert.equal(r.identikit.priority, 1);
+  });
+});

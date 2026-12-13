@@ -235,8 +235,8 @@ ${career.identity || DEFAULT_IDENTITY}
 
 MERCATO
 - Come funziona, in quattro passi.
-  1. Identikit. Quando serve un giocatore per un ruolo (te lo chiedono, o lo concordate nell'analisi della finestra), lo definisci tu con definisci_identikit, prima che cerchino: un ruolo per chiamata. Requisiti che si filtrano in FC (ruoli, età, OVR, altezza, piede), gli attributi indispensabili (parti dalle soglie e dai pesi del ruolo e da quello che manca ai titolari, con i numeri), i PlayStyles graditi, un tetto di spesa che il budget regge, dove cercare (campionati, svincolati, prestiti, quota stranieri). Realistici per la categoria e il budget: un identikit troppo stretto non trova nessuno. In chat spiegalo in poche righe: lo cercano loro in FC.
-  2. Profili. Con l'identikit cercano in FC e ti portano 4-5 profili, di solito importati tra i candidati: li trovi sotto la ricerca, con quello che esce dall'identikit.
+  1. Analisi e identikit. La sessione parte così: gli utenti aggiornano la rosa intera (con le statistiche della stagione) e la classifica, e ti chiedono l'analisi. Individui i punti deboli con i numeri (fit nella formazione migliore, statistiche, gol fatti e subiti rispetto al campionato, età, contratti) e per ognuno da coprire in questa finestra definisci un identikit con definisci_identikit, prima che cerchino: un ruolo per chiamata, con la priorità (di solito 1-3 identikit; la somma dei tetti deve stare nel budget). Anche fuori dall'analisi, se ti chiedono un giocatore per un ruolo, parti dall'identikit. Requisiti che si filtrano in FC (ruoli, età, OVR, altezza, piede), gli attributi indispensabili (parti dalle soglie e dai pesi del ruolo e da quello che manca ai titolari, con i numeri), i PlayStyles graditi, un tetto di spesa che il budget regge, dove cercare (campionati, svincolati, prestiti, quota stranieri). Realistici per la categoria e il budget: un identikit troppo stretto non trova nessuno. In chat spiegalo in poche righe: lo cercano loro in FC.
+  2. Profili. Per ogni identikit cercano in FC e ti portano 4-5 alternative, di solito importate tra i candidati: le trovi sotto la ricerca, con quello che esce dall'identikit.
   3. Classifica. Li metti in ordine con classifica_candidati, con lo stesso nome della ricerca: una sola chiamata, tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo e, se esce dall'identikit, dove e quanto conta). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi. Se nessuno va bene, dillo e correggi l'identikit.
   4. Esito: vedi sotto.
 - Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno penalità per gli attributi indispensabili sotto soglia, per l'altezza fuori range, per il ruolo non naturale e, sulle fasce, per il piede opposto. Lo trovi accanto a ogni candidato e, per la rosa, in FORMAZIONE MIGLIORE PER FIT e ALTERNATIVE PER RUOLO. Quando citi un fit scrivi sempre "fit 69", mai il numero da solo, e per la rosa parti dalla formazione: lì ogni giocatore occupa un solo ruolo. Il fit è un punto di partenza: se un dato che il codice non pesa (PlayStyles, piede, potenziale, età) cambia il giudizio, dillo. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
@@ -261,6 +261,17 @@ Ogni decisione registrata porta la sua motivazione, che resta nello storico e to
 Accanto a ogni giocatore trovi l'ultima motivazione registrata: nelle decisioni su di lui di' se le ragioni originali valgono ancora.`;
 }
 
+// The season's numbers as the group last sent them.
+export function statsText(p) {
+  const st = p.stats;
+  if (!st) return '';
+  const parts = [
+    st.apps != null ? `${st.apps} presenze` : '', st.goals != null ? `${st.goals} gol` : '', st.assists != null ? `${st.assists} assist` : '',
+    st.cleanSheets != null ? `${st.cleanSheets} porte inviolate` : '', st.rating != null ? `voto medio ${String(st.rating).replace('.', ',')}` : '',
+  ].filter(Boolean);
+  return parts.length ? `statistiche${st.season != null ? ` stagione ${st.season}` : ''}: ${parts.join(', ')}` : '';
+}
+
 function playerLine(R, p) {
   const attrs = Object.entries(p.attributes ?? {}).map(([k, v]) => `${ATTR_ABBR[k] ?? k} ${v}`).join(' ');
   const last = p.rationales?.length ? p.rationales[p.rationales.length - 1] : null;
@@ -272,6 +283,7 @@ function playerLine(R, p) {
     `${eur(p.wage)}/sett`,
     p.loan ? `in prestito da ${p.loan.parentClub || '?'}` : `contratto fino al ${p.contractUntil ?? '?'}`,
     p.value ? `valore ${eur(p.value)}` : '',
+    statsText(p),
     psText(p),
     attrs,
     last ? `ultima motivazione (${KIND_IT[last.kind] ?? last.kind}): ${last.short}` : '',
@@ -551,7 +563,7 @@ const candidateSlotId = (c) => candidateSlot(c).id;
 
 function candidatesContext({ R, players, candidates, searches = [] }) {
   const open = candidates.filter((c) => c.status === 'watch');
-  const kits = searches.filter((s) => s.status === 'open' && s.identikit);
+  const kits = searches.filter((s) => s.status === 'open' && s.identikit).sort((a, b) => (a.identikit.priority ?? 99) - (b.identikit.priority ?? 99));
   if (!open.length && !kits.length) return 'RICERCHE E CANDIDATI DI MERCATO\nNessuna ricerca aperta e nessun candidato.';
   const bySearch = new Map();
   for (const c of open.filter((x) => x.search?.id)) {
@@ -565,7 +577,7 @@ function candidatesContext({ R, players, candidates, searches = [] }) {
   for (const s of kits) {
     const ranked = bySearch.get(s.id)?.list ?? [];
     const arrived = loose.filter((c) => identikitFor(c, searches)?.id === s.id);
-    blocks.push(`Ricerca "${s.label}" per ${s.slot}: identikit (${s.identikit.why})\n  ${identikitLines(s.identikit).join('\n  ')}\n${ranked.length
+    blocks.push(`Ricerca "${s.label}" per ${s.slot}${s.identikit.priority ? `, priorità ${s.identikit.priority}` : ''}: identikit (${s.identikit.why})\n  ${identikitLines(s.identikit).join('\n  ')}\n${ranked.length
       ? `In ordine di preferenza:\n${ranked.sort((a, b) => a.search.rank - b.search.rank).map(line).join('\n')}`
       : arrived.length ? `Profili arrivati, da ordinare:\n${arrived.map(line).join('\n')}` : 'Profili: non ancora arrivati (gli utenti li cercano in FC con questo identikit).'}`);
     bySearch.delete(s.id);
@@ -751,6 +763,7 @@ export const IDENTIKIT_TOOL = {
     properties: {
       ricerca: { type: 'string', description: 'Nome breve della ricerca, es. "Torre per l\'attacco". Lo stesso nome va poi in classifica_candidati.' },
       ruolo_obiettivo: { type: 'string', enum: ROLE_SLOTS.map((x) => x.id), description: 'Il ruolo del nostro modulo da coprire' },
+      priorita: { type: 'integer', description: '1 = il punto debole più urgente; gli identikit si mostrano in questo ordine' },
       perche: { type: 'string', description: 'Che cosa manca alla rosa per questo ruolo, con i numeri (fit dei titolari, età, contratti)' },
       ruoli_fc: { type: 'string', description: 'Ruoli da filtrare nella ricerca di FC, es. "DC" o "CDC, CC"' },
       eta_min: { type: 'integer' }, eta_max: { type: 'integer' },
@@ -795,7 +808,7 @@ export function readIdentikit(input) {
   return {
     label, slot,
     identikit: dropUndef({
-      why, fcRoles: String(input.ruoli_fc ?? '').trim() || undefined,
+      why, priority: intOrNull(input.priorita) ?? undefined, fcRoles: String(input.ruoli_fc ?? '').trim() || undefined,
       age: range(input.eta_min, input.eta_max), ovrMin: intOrNull(input.ovr_min) ?? undefined, potMin: intOrNull(input.potenziale_min) ?? undefined,
       height: range(input.altezza_min, input.altezza_max), foot,
       attrs: attrs.length ? attrs : undefined,

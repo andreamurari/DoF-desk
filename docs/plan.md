@@ -135,7 +135,7 @@ Next:
 
 ## Phase 4 — Negotiations
 
-How the group works the market: the DoF first defines an identikit for the role, they search FC with it and bring 4-5 profiles, the DoF ranks them, they buy the first they can in FC and bring only the outcome to the chat. The negotiation itself stays out of the app.
+How the group works the market: a session starts with the whole squad (with the season's statistics: presenze, gol, assist, voto medio, porte inviolate) and the league table, both readable from photos; "Analisi e identikit" asks the DoF for the weak points, with numbers, and an identikit for each one to cover, with a priority (the caps of all open identikits are compared with the budget). Mercato shows how fresh the squad, its statistics and the table are. For each identikit they search FC and bring 4-5 alternatives, the DoF ranks them, they buy the first they can in FC and bring only the outcome to the chat. The negotiation itself stays out of the app.
 
 - The identikit (`definisci_identikit`, "Chiedi un identikit" in Mercato): one role of the 5-3-2, why the squad needs it, filters that work in FC (roles, age, OVR, potential, height, foot), up to six indispensable attributes with minimums, the PlayStyles wanted, a cap (fee, wage, years) and where to look. The code rejects a cap the budget or the rules cannot carry. It opens a search; "Copia l'identikit" puts it in the group chat. Profiles imported for that role join it, each marked with what falls outside the identikit (`identikitMisses`); the DoF's ranking completes the same search (same name, or the only identikit for the role).
 

@@ -137,7 +137,11 @@ describe('market: role fit, candidates, offer plans', () => {
     const short = fitFor({ ...striker, height: 176 }, SLOT_BY_ID['ATT-D']);
     assert.equal(short.heightOff, -10);
     assert.equal(short.score, f.score - 8);
-    assert.equal(fitFor({ ...striker, position: 'CC' }, SLOT_BY_ID['ATT-D']).score, f.score - 8);
+    // only in his own roles: a CC has no fit as a striker; as alternative role it costs ALT_ROLE_PENALTY
+    assert.equal(fitFor({ ...striker, position: 'CC' }, SLOT_BY_ID['ATT-D']).score, null);
+    assert.equal(fitFor({ ...striker, position: 'CC' }, SLOT_BY_ID['ATT-D']).inRole, false);
+    assert.equal(fitFor({ ...striker, position: 'CC', altPositions: 'ATT' }, SLOT_BY_ID['ATT-D']).score, f.score - dof.ALT_ROLE_PENALTY);
+    assert.equal(bestSlot({ ...striker, position: 'COC' }).slot, null);
     assert.equal(fitFor({ ...striker, attributes: { Forza: 80 } }, SLOT_BY_ID['ATT-D']).score, null);
     assert.equal(bestSlot(striker).slot, 'ATT-D');
   });
@@ -301,6 +305,19 @@ describe('fit floors, foot and the best eleven', () => {
     const names = xi.filter((r) => r.p).map((r) => r.p.name);
     assert.equal(new Set(names).size, names.length);
     assert.equal(xi.filter((r) => !r.p).length, ROLE_SLOTS.length - 3);
+  });
+  test('nobody out of his roles, nobody under the minimum fit: the role stays empty', () => {
+    const attrs = { 'Velocità scatto': 75, 'Lettura difensiva': 75, 'Contrasto in piedi': 75, 'Passaggio corto': 75, Forza: 75, 'Precisione di testa': 75, 'Passaggio lungo': 72, Freddezza: 72, Elevazione: 75, Intercettazioni: 75, Resistenza: 75 };
+    const squad = [
+      { id: 'a', name: 'Great Mid', position: 'CC', height: 185, attributes: attrs },
+      { id: 'b', name: 'Weak Keeper', position: 'POR', height: 190, attributes: { Riflessi: 50, Tuffo: 50, Piazzamento: 50, Presa: 50, Rinvio: 50 } },
+    ];
+    const xi = bestEleven(squad);
+    const at = (id) => xi.find((r) => r.slot.id === id).p?.name ?? null;
+    assert.equal(at('CDC'), null); // a CC with every defensive attribute is still not a CDC
+    assert.equal(at('DC-C'), null);
+    assert.equal(at('POR'), null); // his role, but fit under FIT_MIN
+    assert.ok(['CC-S', 'CC-D'].some((id) => at(id) === 'Great Mid'));
   });
 });
 

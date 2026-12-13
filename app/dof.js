@@ -58,7 +58,8 @@ const psText = (p) => (p.playStyles?.length ? `PlayStyles: ${p.playStyles.join('
 
 // ---------- role fit (phase 4) ----------
 
-// The eleven roles of the 5-3-2 "contenimento" (DEFAULT_IDENTITY): who can play them, height range, key attributes
+// The eleven roles of the 5-3-2 "contenimento" (DEFAULT_IDENTITY): the FC roles that are that slot (ES/ED are the
+// wing-backs of FC's 5-3-2, so they count as TS/TD), height range, key attributes
 // with weights. The fit is computed here, in code, so candidates and squad players are compared on the same scale.
 // weights: the key attributes and how much each counts. floors: what the role cannot do without; every point below
 // the floor costs half a point more, so a weighted average cannot hide a hole (a "regista" with PasC 54). foot: the
@@ -66,23 +67,23 @@ const psText = (p) => (p.playStyles?.length ? `PlayStyles: ${p.playStyles.join('
 export const ROLE_SLOTS = [
   { id: 'POR', label: 'POR · portiere classico', positions: ['POR'], height: [188, 195],
     weights: { Riflessi: 3, Tuffo: 3, Piazzamento: 2, Presa: 2, Rinvio: 1 }, floors: { Riflessi: 65, Piazzamento: 62 } },
-  { id: 'DC-S', label: 'DC braccetto sinistro', positions: ['DC', 'TS'], height: [183, 188], foot: 'Sinistro',
+  { id: 'DC-S', label: 'DC braccetto sinistro', positions: ['DC'], height: [183, 188], foot: 'Sinistro',
     weights: { 'Velocità scatto': 2, Accelerazione: 1, Agilità: 1, 'Lettura difensiva': 2, 'Contrasto in piedi': 2, 'Passaggio corto': 2, 'Controllo palla': 1 }, floors: { 'Velocità scatto': 62, 'Passaggio corto': 62 } },
   { id: 'DC-C', label: 'DC centrale · regista difensivo', positions: ['DC'], height: [188, 194],
     weights: { Forza: 2, Elevazione: 1, 'Precisione di testa': 2, 'Contrasto in piedi': 2, 'Lettura difensiva': 1, Freddezza: 2, 'Passaggio corto': 2, 'Passaggio lungo': 2 }, floors: { Forza: 70, 'Passaggio corto': 65, 'Passaggio lungo': 60 } },
-  { id: 'DC-D', label: 'DC braccetto destro', positions: ['DC', 'TD'], height: [183, 188], foot: 'Destro',
+  { id: 'DC-D', label: 'DC braccetto destro', positions: ['DC'], height: [183, 188], foot: 'Destro',
     weights: { 'Velocità scatto': 2, Accelerazione: 1, Agilità: 1, 'Lettura difensiva': 2, 'Contrasto in piedi': 2, 'Passaggio corto': 2, 'Controllo palla': 1 }, floors: { 'Velocità scatto': 62, 'Passaggio corto': 62 } },
   { id: 'TS', label: 'TS · tornante di supporto', positions: ['TS', 'ES'], height: [176, 183], foot: 'Sinistro',
     weights: { Resistenza: 2, 'Velocità scatto': 1, Accelerazione: 1, 'Contrasto in piedi': 2, 'Lettura difensiva': 1, Intercettazioni: 1, 'Passaggio corto': 2, Cross: 1 }, floors: { Resistenza: 68, 'Contrasto in piedi': 60 } },
-  { id: 'TD', label: 'TD · tornante offensivo', positions: ['TD', 'ED', 'AD'], height: [175, 182], foot: 'Destro',
+  { id: 'TD', label: 'TD · tornante offensivo', positions: ['TD', 'ED'], height: [175, 182], foot: 'Destro',
     weights: { Accelerazione: 2, 'Velocità scatto': 2, Resistenza: 2, Dribbling: 2, Cross: 2, 'Passaggio corto': 1, Visione: 1 }, floors: { 'Velocità scatto': 70, Resistenza: 68, Cross: 62 } },
-  { id: 'CDC', label: 'CDC · regista arretrato', positions: ['CDC', 'CC'], height: [178, 185],
+  { id: 'CDC', label: 'CDC · regista arretrato', positions: ['CDC'], height: [178, 185],
     weights: { Intercettazioni: 3, 'Lettura difensiva': 2, 'Passaggio corto': 2, 'Passaggio lungo': 2, Visione: 1, Freddezza: 1, Reattività: 1 }, floors: { Intercettazioni: 65, 'Passaggio corto': 66, 'Passaggio lungo': 62 } },
-  { id: 'CC-S', label: 'CC sinistro · box to box strutturato', positions: ['CC', 'CDC'], height: [183, 189],
+  { id: 'CC-S', label: 'CC sinistro · box to box strutturato', positions: ['CC'], height: [183, 189],
     weights: { Resistenza: 2, Forza: 2, 'Contrasto in piedi': 2, Intercettazioni: 1, 'Passaggio corto': 2, Aggressività: 1, 'Controllo palla': 1 }, floors: { Resistenza: 68, Forza: 66 } },
-  { id: 'CC-D', label: 'CC destro · box to box incursore', positions: ['CC', 'COC', 'CDC'], height: [176, 183],
+  { id: 'CC-D', label: 'CC destro · box to box incursore', positions: ['CC'], height: [176, 183],
     weights: { Resistenza: 2, Accelerazione: 1, Agilità: 1, 'Posizionamento in attacco': 2, Finalizzazione: 1, 'Passaggio corto': 2, Dribbling: 1, 'Tiri dalla distanza': 1 }, floors: { Resistenza: 68, 'Posizionamento in attacco': 60 } },
-  { id: 'ATT-S', label: 'ATT sinistro · attaccante avanzato', positions: ['ATT', 'AS', 'AD'], height: [175, 182],
+  { id: 'ATT-S', label: 'ATT sinistro · attaccante avanzato', positions: ['ATT'], height: [175, 182],
     weights: { Accelerazione: 2, 'Velocità scatto': 2, Finalizzazione: 3, 'Posizionamento in attacco': 2, Dribbling: 1, Freddezza: 1 }, floors: { 'Velocità scatto': 72, Finalizzazione: 65 } },
   { id: 'ATT-D', label: 'ATT destro · torre', positions: ['ATT'], height: [186, 192],
     weights: { Forza: 2, Elevazione: 2, 'Precisione di testa': 2, Finalizzazione: 2, 'Velocità scatto': 1, Resistenza: 1, 'Posizionamento in attacco': 1 }, floors: { Forza: 70, 'Precisione di testa': 65 } },
@@ -94,10 +95,14 @@ const positionsOf = (p) => [p.position, ...String(p.altPositions ?? '').split(/[
  * How well a player fits a role, 0-99: the weighted average of the role's key attributes, minus
  * - half a point for every point below a floor (at most 12): weak lists them, e.g. PasC 54 under 65;
  * - 0.8 a cm of height outside the range (at most 8);
- * - 2 for an alternative position, 8 for a role he does not play;
+ * - ALT_ROLE_PENALTY when the slot is one of his alternative roles, not his main one;
  * - 2 on a flank for the other foot.
- * score is null when fewer than half of the key attributes are known.
+ * A player has a fit only in his own roles, main or alternative: elsewhere score is null and inRole false, whatever
+ * his attributes. score is also null when fewer than half of the key attributes are known.
  */
+export const ALT_ROLE_PENALTY = 3;
+// Below this fit nobody plays the role in the best eleven: it stays empty.
+export const FIT_MIN = 60;
 export function fitFor(p, slot) {
   const a = p.attributes ?? {};
   const all = Object.entries(slot.weights);
@@ -112,32 +117,36 @@ export function fitFor(p, slot) {
   const natural = slot.positions.includes(p.position);
   const inRole = natural || plays.some((x) => slot.positions.includes(x));
   const wrongFoot = !!(slot.foot && p.foot && p.foot !== slot.foot);
-  const penalty = floorOff + Math.min(8, Math.abs(heightOff ?? 0) * 0.8) + (natural ? 0 : inRole ? 2 : 8) + (wrongFoot ? 2 : 0);
-  return { slot: slot.id, score: attr == null || coverage < 0.5 ? null : Math.round(attr - penalty), attr: attr == null ? null : Math.round(attr), coverage, heightOff, inRole, natural, weak, wrongFoot };
+  const penalty = floorOff + Math.min(8, Math.abs(heightOff ?? 0) * 0.8) + (natural ? 0 : ALT_ROLE_PENALTY) + (wrongFoot ? 2 : 0);
+  return { slot: slot.id, score: !inRole || attr == null || coverage < 0.5 ? null : Math.round(attr - penalty), attr: attr == null ? null : Math.round(attr), coverage, heightOff, inRole, natural, weak, wrongFoot };
 }
 
-/** The role a player fits best among those he can play (any role if he plays none of them). */
+/** The role a player fits best among his own roles; slot null when none of his roles is in the 5-3-2. */
 export function bestSlot(p) {
-  const fits = ROLE_SLOTS.map((s) => fitFor(p, s));
-  const pool = fits.some((f) => f.inRole) ? fits.filter((f) => f.inRole) : fits;
+  const pool = ROLE_SLOTS.map((s) => fitFor(p, s)).filter((f) => f.inRole);
+  if (!pool.length) return { slot: null, score: null, inRole: false, natural: false, weak: [] };
   return pool.reduce((b, f) => ((f.score ?? -1) > (b.score ?? -1) ? f : b), pool[0]);
 }
 
-// A player's value in a role for the line-up: the fit, or, without enough attributes, the OVR lowered by 10.
-const lineupValue = (p, f) => (f.score ?? (p.ovr ?? 40) - 10 - (f.natural ? 0 : f.inRole ? 2 : 8));
+// A player's value in a role for the line-up: the fit, or, without enough attributes, the OVR lowered by 10;
+// null where he cannot play (not one of his roles).
+const lineupValue = (p, f) => (!f.inRole ? null : f.score ?? (p.ovr ?? 40) - 10 - (f.natural ? 0 : ALT_ROLE_PENALTY));
 
 /**
  * The best eleven for the 5-3-2: every player in one role only, chosen to maximise the total fit (Hungarian
- * algorithm on players x roles). Returns one row per role: { slot, p, fit } with p null if the squad is too short.
+ * algorithm on players x roles). A player goes only in his own roles, and only with a fit of at least FIT_MIN:
+ * a role nobody fits stays empty. Returns one row per role: { slot, p, fit }, p null for an empty role.
  */
 export function bestEleven(players) {
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
   const m = ROLE_SLOTS.length;
-  const n = Math.max(act.length, m);
+  const n = act.length + m;
   const fits = act.map((p) => ROLE_SLOTS.map((s) => fitFor(p, s)));
-  // cost[i][j], i = role (rows), j = player (columns, padded with empty players): minimise -value.
+  const ok = (j, i) => { const v = lineupValue(act[j], fits[j][i]); return v != null && v >= FIT_MIN; };
+  // cost[i][j], i = role (rows), j = player (columns), then one "empty" column per role: an empty role costs as
+  // much as a player at FIT_MIN, a role he cannot play far more, so it is never chosen over leaving it empty.
   const BIG = 1000;
-  const cost = ROLE_SLOTS.map((_, i) => Array.from({ length: n }, (__, j) => (j < act.length ? BIG - lineupValue(act[j], fits[j][i]) : BIG + 100)));
+  const cost = ROLE_SLOTS.map((_, i) => Array.from({ length: n }, (__, j) => (j >= act.length ? BIG - FIT_MIN + 0.5 : ok(j, i) ? BIG - lineupValue(act[j], fits[j][i]) : BIG * 10)));
   const u = new Array(m + 1).fill(0);
   const v = new Array(n + 1).fill(0);
   const pRow = new Array(n + 1).fill(0);
@@ -169,7 +178,7 @@ export function bestEleven(players) {
   for (let j = 1; j <= n; j++) if (pRow[j]) byRole[pRow[j] - 1] = j - 1;
   return ROLE_SLOTS.map((slot, i) => {
     const j = byRole[i];
-    return j >= 0 && j < act.length ? { slot, p: act[j], fit: fits[j][i] } : { slot, p: null, fit: null };
+    return j >= 0 && j < act.length && ok(j, i) ? { slot, p: act[j], fit: fits[j][i] } : { slot, p: null, fit: null };
   });
 }
 
@@ -237,7 +246,7 @@ MERCATO
   2. Profili. Per ogni identikit cercano in FC e ti portano 4-5 alternative, di solito importate tra i candidati: le trovi sotto la ricerca, con quello che esce dall'identikit.
   3. Classifica. Li metti in ordine con classifica_candidati, con lo stesso nome della ricerca: una sola chiamata, tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo e, se esce dall'identikit, dove e quanto conta). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi. Se nessuno va bene, dillo e correggi l'identikit.
   4. Esito: vedi sotto.
-- Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno penalità per gli attributi indispensabili sotto soglia, per l'altezza fuori range, per il ruolo non naturale e, sulle fasce, per il piede opposto. Lo trovi accanto a ogni candidato e, per la rosa, in FORMAZIONE MIGLIORE PER FIT e ALTERNATIVE PER RUOLO. Quando citi un fit scrivi sempre "fit 69", mai il numero da solo, e per la rosa parti dalla formazione: lì ogni giocatore occupa un solo ruolo. Il fit è un punto di partenza: se un dato che il codice non pesa (PlayStyles, piede, potenziale, età) cambia il giudizio, dillo. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
+- Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno penalità per gli attributi indispensabili sotto soglia, per l'altezza fuori range, per il ruolo secondario e, sulle fasce, per il piede opposto. Esiste solo nei ruoli del giocatore (principale e secondari, quelli scritti in rosa): non spostarlo in ruoli che non ha, anche se gli attributi sembrerebbero adatti. Un ruolo che nessuno copre con fit almeno ${FIT_MIN} resta VUOTO nella formazione: è un punto debole da coprire sul mercato. Lo trovi accanto a ogni candidato e, per la rosa, in FORMAZIONE MIGLIORE PER FIT e ALTERNATIVE PER RUOLO. Quando citi un fit scrivi sempre "fit 69", mai il numero da solo, e per la rosa parti dalla formazione: lì ogni giocatore occupa un solo ruolo. Il fit è un punto di partenza: se un dato che il codice non pesa (PlayStyles, piede, potenziale, età) cambia il giudizio, dillo. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
 - PlayStyles: li trovi accanto ai giocatori e ai profili (un PlayStyle+ finisce con +). Il fit del codice non li conta: valutali tu rispetto al ruolo e all'identità tattica (per esempio, per la torre contano quelli aerei e di forza, per i braccetti quelli di velocità e anticipo) e citali nel perché quando spostano la classifica. Un PlayStyle+ utile al ruolo vale qualche punto di fit; uno che non serve al ruolo non vale nulla.
 - Se ha senso, dai a un profilo un tetto (cartellino e ingaggio oltre i quali si passa al successivo). Segna "sconsigliato" chi non prenderesti comunque: resta in fondo. Il codice controlla ogni profilo non sconsigliato sulle regole fisse e sul budget, al prezzo richiesto o al tetto: se uno non si può comprare, la classifica torna indietro con il motivo.
 - La trattativa la fanno in FC senza di te: scendono nella lista e prendono il primo che riescono. In chat ti portano solo l'esito (chi hanno preso, cartellino, ingaggio, anni). Non chiedere i passaggi della trattativa. Con l'esito registra subito l'acquisto: proponi_decisione con concluso: true e le cifre reali, senza cambiarle. La motivazione la scrivi tu: ragioni concrete legate ai numeri (fit con il numero, attributi chiave, PlayStyles utili, prezzo e ingaggio rispetto al tetto, posto nella classifica della ricerca), un nonostante per ogni indicazione che l'operazione supera, la forma breve. Se hanno preso il 2° o il 3°, di' cosa cambia rispetto al preferito. Se lo strumento risponde con motivazioni mancanti, aggiungile e richiamalo; se ci sono vincoli violati, non si registra: spiega agli utenti che cosa blocca. Registrato l'acquisto, la ricerca si chiude e gli altri profili vengono scartati; in chat riassumi in due righe che cosa hai registrato e perché.
@@ -502,7 +511,7 @@ ${open.map((n) => `- #${n.n} [${NOTE_KINDS[n.kind] ?? n.kind}, da riprendere: ${
 
 export const CANDIDATE_STATUS = { watch: 'in osservazione', signed: 'preso', dropped: 'scartato' };
 const surnameOf = (name) => String(name ?? '').trim().split(/\s+/).pop();
-const fitText = (f) => (f.score == null ? 'fit ? (attributi insufficienti)' : `fit ${f.score}${f.heightOff ? `, altezza ${f.heightOff > 0 ? '+' : ''}${f.heightOff} cm dal range` : ''}${f.natural ? '' : ' (ruolo non naturale)'}`);
+const fitText = (f) => (!f.inRole ? 'nessun fit: non è tra i suoi ruoli' : f.score == null ? 'fit ? (attributi insufficienti)' : `fit ${f.score}${f.heightOff ? `, altezza ${f.heightOff > 0 ? '+' : ''}${f.heightOff} cm dal range` : ''}${f.natural ? '' : ' (ruolo secondario)'}`);
 
 const weakText = (f) => (f?.weak?.length ? ` (${f.weak.map((w) => `${ATTR_ABBR[w.attr] ?? w.attr} ${w.value} sotto ${w.min}`).join(', ')})` : '');
 
@@ -510,15 +519,15 @@ function rolesContext(players) {
   const xi = bestEleven(players);
   const inXI = new Set(xi.filter((r) => r.p).map((r) => r.p.id));
   return `FORMAZIONE MIGLIORE PER FIT (calcolata dal codice: ogni giocatore in un solo ruolo)
-${xi.map(({ slot, p, fit }) => `- ${slot.id}, ${slot.label}: ${p ? `${p.name}, fit ${fit.score ?? `? (OVR ${p.ovr ?? '?'})`}${fit.natural ? '' : ' (adattato)'}${fit.wrongFoot ? ' (piede opposto)' : ''}${weakText(fit)}` : 'SCOPERTO'}`).join('\n')}
+${xi.map(({ slot, p, fit }) => `- ${slot.id}, ${slot.label}: ${p ? `${p.name}, fit ${fit.score ?? `? (OVR ${p.ovr ?? '?'})`}${fit.natural ? '' : ' (ruolo secondario)'}${fit.wrongFoot ? ' (piede opposto)' : ''}${weakText(fit)}` : `VUOTO: nessuno della rosa lo ha tra i suoi ruoli con fit almeno ${FIT_MIN}`}`).join('\n')}
 
 ALTERNATIVE PER RUOLO (fit 0-99 per quel ruolo; lo stesso giocatore può comparire in più ruoli)
 ${squadByRole(players).map(({ slot, players: ps }) => `- ${slot.id} (${slot.height[0]}-${slot.height[1]} cm${slot.foot ? `, piede ${slot.foot.toLowerCase()}` : ''}): ${ps.filter((x) => !inXI.has(x.p.id) || xi.find((r) => r.slot.id === slot.id)?.p?.id === x.p.id).slice(0, 4).map(({ p, fit }) => `${surnameOf(p.name)} fit ${fit.score ?? `? (OVR ${p.ovr ?? '?'})`}${fit.natural ? '' : '*'}${weakText(fit)}`).join(', ') || 'nessuno'}`).join('\n')}
-(* = ruolo non naturale. Soglie: sotto un minimo indispensabile per il ruolo il fit cala.)`;
+(Il fit si calcola solo nei ruoli del giocatore, principale e secondari: * = ruolo secondario, ${ALT_ROLE_PENALTY} punti in meno. Soglie: sotto un minimo indispensabile per il ruolo il fit cala.)`;
 }
 
 /** The candidate's role: the one chosen for him, or the one he fits best. */
-export const candidateSlot = (c) => SLOT_BY_ID[c.slot] ?? SLOT_BY_ID[bestSlot(c).slot];
+export const candidateSlot = (c) => SLOT_BY_ID[c.slot] ?? SLOT_BY_ID[bestSlot(c).slot] ?? ROLE_SLOTS.find((s) => positionsOf(c).some((x) => s.positions.includes(x))) ?? ROLE_SLOTS[0];
 
 /** Fit for the candidate's role and the best squad player in it, for the comparison. */
 export function candidateFit(c, players) {

@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, faceCheck, IDENTIKIT_TOOL, identikitFor, identikitLines, identikitMisses, matchByName, namesMatch, readIdentikit, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, FIT_MIN, bestEleven, bestSlot, CANDIDATE_STATUS, faceCheck, IDENTIKIT_TOOL, identikitFor, identikitLines, identikitMisses, matchByName, namesMatch, readIdentikit, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -354,7 +354,7 @@ function deskHTML() {
   return `<div class="desk">
     <div>
       <div class="pitch">${pitchSVG(act)}</div>
-      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con la formazione che massimizza il fit di ruolo (0-99, nel cerchio): ognuno in un solo ruolo. Bordo arancione: adattato o con un attributo indispensabile sotto soglia (tocca il cerchio per i dettagli). Tratteggiato: ruolo scoperto.</p>
+      <p class="note" style="margin-top:8px">Il campo schiera il 5-3-2 con la formazione che massimizza il fit di ruolo (0-99, nel cerchio): ognuno in un solo ruolo. Ognuno gioca solo nei suoi ruoli (principale o secondari). Bordo arancione: ruolo secondario o un attributo indispensabile sotto soglia (tocca il cerchio per i dettagli). Tratteggiato: ruolo vuoto, nessuno in rosa lo ha tra i suoi ruoli con fit almeno ${FIT_MIN}.</p>
     </div>
     <div>
       <h2>La situazione del club</h2>
@@ -391,12 +391,12 @@ function pitchSVG(players) {
     const [x, y] = PITCH[slot.id];
     const role = slot.id.replace('-S', ' sx').replace('-C', ' c').replace('-D', ' dx');
     if (!p) {
-      return `<g><circle cx="${x}" cy="${y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${x}" y="${y + 1}" font-size="2.3" text-anchor="middle" fill="#fff" font-weight="700">${esc(role)}</text><text x="${x}" y="${y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">scoperto</text></g>`;
+      return `<g><circle cx="${x}" cy="${y}" r="3.9" fill="#ffffff22" stroke="#fff" stroke-width=".4" stroke-dasharray="1.2 .9"/><text x="${x}" y="${y + 1}" font-size="2.3" text-anchor="middle" fill="#fff" font-weight="700">${esc(role)}</text><text x="${x}" y="${y + 7.6}" font-size="2.7" text-anchor="middle" fill="#fff">vuoto</text></g>`;
     }
     const surname = String(p.name ?? '').trim().split(/\s+/).pop().slice(0, 13);
     // Orange ring: an indispensable attribute under its floor, or a role he does not play naturally.
     const warn = fit.weak?.length || !fit.natural;
-    const tip = `${slot.label}: ${p.name}, fit ${fit.score ?? '–'} (OVR ${p.ovr ?? '–'})${fit.natural ? '' : ', adattato'}${fit.weak?.length ? `, sotto soglia: ${fit.weak.map((w) => `${w.attr} ${w.value}/${w.min}`).join(', ')}` : ''}`;
+    const tip = `${slot.label}: ${p.name}, fit ${fit.score ?? '–'} (OVR ${p.ovr ?? '–'})${fit.natural ? '' : ', ruolo secondario'}${fit.weak?.length ? `, sotto soglia: ${fit.weak.map((w) => `${w.attr} ${w.value}/${w.min}`).join(', ')}` : ''}`;
     return `<g><title>${esc(tip)}</title><circle cx="${x}" cy="${y}" r="3.9" fill="#fff"${warn ? ' stroke="#f59e0b" stroke-width=".9"' : ''}/><text x="${x}" y="${y + 1.1}" font-size="3.1" text-anchor="middle" fill="#11151c" font-weight="700">${esc(fit.score ?? p.ovr ?? '–')}</text><text x="${x}" y="${y + 7.6}" font-size="2.9" text-anchor="middle" fill="#fff" font-weight="600">${esc(surname)}</text></g>`;
   }).join('');
   return `<svg viewBox="0 0 68 105" role="img" aria-label="Formazione 5-3-2 con i giocatori in rosa"><rect width="68" height="105" fill="var(--pitch)"/>${stripes}${marks}${dots}</svg>`;
@@ -1115,7 +1115,7 @@ function marketHTML() {
         <div class="scroll"><table class="stack">${CAND_HEAD(false)}<tbody>${list.map((x) => candidateRow(x, false)).join('')}</tbody></table></div>`).join('')}
       </div>` : ''}
     ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessuna ricerca aperta</h3><p>Come funziona: 1) aggiornate la rosa intera con le statistiche ("Importa CSV", anche dalle foto) e la classifica; 2) "Analisi e identikit": il DS trova i punti deboli e per ognuno vi dà un identikit con cui cercare in FC; 3) per ogni identikit cercate 4-5 alternative e importatele (anche dalle foto); 4) il DS le mette in ordine; 5) comprate la prima che riuscite e premete "Preso" con le cifre finali: il DS scrive la motivazione e registra l'acquisto.</p></div>` : ''}
-    <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo non naturale (*). Accanto, la differenza con il migliore in rosa per quel ruolo.</p>
+    <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo secondario (*); solo nei ruoli del giocatore, altrimenti non c'è fit. Accanto, la differenza con il migliore in rosa per quel ruolo.</p>
     ${closed.length ? `<details><summary>Ricerche chiuse (${closed.length})</summary><ul class="log">${closed.map((s) => `<li><time>${s.closedAt ? fmtDate(s.closedAt) : ''}</time><div><b>${esc(s.label)}</b><p>${s.signed ? `preso ${esc(s.signed)}` : 'nessuno preso'}</p></div></li>`).join('')}</ul></details>` : ''}
   </section>`;
 }

@@ -116,14 +116,11 @@ describe('squad composition', () => {
     const r = R.validateSquad({ division: 'league-one', players: squadOf(balancedAges) });
     assert.deepEqual(r.violations, []);
   });
-  test('size: warning during the window, error at close', () => {
-    const small = { division: 'league-one', players: squadOf(balancedAges.slice(0, 23)) };
-    const during = R.validateSquad(small);
-    assert.equal(during.ok, true);
-    assert.equal(during.violations.find((v) => v.rule === 'squad.size').severity, 'warning');
-    const close = R.validateSquad(small, { phase: 'close' });
-    assert.equal(close.ok, false);
-    assert.equal(close.violations.find((v) => v.rule === 'squad.size').severity, 'error');
+  test('the number of players is never checked, during the window or at close', () => {
+    for (const n of [12, 23, 30]) {
+      const players = squadOf(Array.from({ length: n }, (_, i) => balancedAges[i % balancedAges.length]));
+      for (const phase of ['window', 'close']) assert.ok(!R.validateSquad({ division: 'league-one', players }, { phase }).violations.some((v) => v.rule === 'squad.size'));
+    }
   });
   test('quotas are indicative, never blocking', () => {
     const noYoung = { division: 'league-one', players: squadOf(balancedAges.map((a) => (a <= 21 ? 24 : a))) };
@@ -167,7 +164,7 @@ describe('signing', () => {
       years: 3,
     });
     assert.equal(r.ok, false);
-    assert.deepEqual(rules(r).sort(), ['budget.cost', 'contract.length', 'foreigners.window', 'ovr.cap', 'squad.size', 'wage.cap'].sort());
+    assert.deepEqual(rules(r).sort(), ['budget.cost', 'contract.length', 'foreigners.window', 'ovr.cap', 'wage.cap'].sort());
   });
   test('a clean signing passes', () => {
     // fee 200k + wage 8k a week for a year (416k) = 616k

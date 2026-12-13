@@ -219,12 +219,10 @@ Vincoli fissi, bloccano l'operazione:
 - Nessun ingaggio oltre ${g.wageCap.multipleOfHighestWage} volte il più alto in rosa, salvo un colpo stagionale (${g.wageCap.marqueeOverridePerSeason} per stagione) che approvi tu esplicitamente (colpo_stagionale: true).
 - Prestiti in entrata: ${loans}.
 - Giocatori da fuori UK e Irlanda: ${d.foreignersPerWindow == null ? 'nessun limite' : `max ${d.foreignersPerWindow} per finestra`} (nazioni di casa: ${g.homeNations.join(', ')}).
-- A fine finestra la rosa deve avere ${g.squad.minSize}-${g.squad.maxSize} giocatori.
 - Promozioni dall'Academy solo dai ${R.rulebook.academy.promotionMinAge} anni.
 Indicazioni: le puoi superare, ma ognuna va motivata nel "nonostante" indicando la sua regola:
 - squad.young: almeno ${g.squad.minYoung} under ${g.squad.youngMaxAge} (${g.squad.youngMaxAge} compreso).
 - squad.experienced: almeno ${g.squad.minExperienced} over ${g.squad.experiencedMinAge} (${g.squad.experiencedMinAge} compreso).
-- squad.size: durante la finestra la rosa può uscire da ${g.squad.minSize}-${g.squad.maxSize}, ma va riportata dentro entro la chiusura.
 - ovr.cap: ${ovr}.
 - sale.sellOn: vendendo un under ${g.youthSale.maxAge} si chiede una percentuale sulla futura rivendita tra il ${g.youthSale.sellOnPercent.min}% e il ${g.youthSale.sellOnPercent.max}%.
 Strategia, decidi tu: le quote sono indicazioni, non dogmi. Se c'è budget e trovi un giovane di prospettiva che può crescere, puoi andare anche su un under 23; se il budget è poco e serve esperienza, su un over 28. Se arriva un'offerta importante da un club di categoria superiore, si vende; il ricavato si reinveste mantenendo la rosa equilibrata. Il prezzo di ogni acquisto lo valuti caso per caso in base a budget, ruolo e valore del giocatore.

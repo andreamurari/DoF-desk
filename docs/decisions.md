@@ -4,8 +4,8 @@
 
 The DoF should reason like a real sporting director, not apply quotas mechanically: with money to spend and a young prospect who can grow, it can go for an under 23; with little money and a need for experience, for an over 28 — whatever the indicative numbers say. But if everything were flexible the career would stop being hardcore, so rules come in three tiers:
 
-1. **Fixed — the code blocks** (severity `error`). Constraints a real DoF is subject to, not choices: the window's budget, one pot for fees and wages (see below); wage cap (2× the highest earner, except the season's marquee signing); loans (max 5, max 2 from the same club); foreigners per window (work permits); **contract length by age**; academy rules (95 filter, promotion from 17); staff limits; squad size **at window close**.
-2. **Indicative — the code flags, the DoF decides** (severity `warning`). Squad quotas (under 21 / over 28), OVR cap, squad size during the window, youth sell-on percentage. The DoF may go against them, but every warning it overrides must be justified in the decision's rationale (`against`, with the rule it answers); `missingJustifications()` checks this. Safety net: at window close, a quota below half its minimum (e.g. no under 21 at all) is a **strong** warning the DoF must justify in the window summary.
+1. **Fixed — the code blocks** (severity `error`). Constraints a real DoF is subject to, not choices: the window's budget, one pot for fees and wages (see below); wage cap (2× the highest earner, except the season's marquee signing); loans (max 5, max 2 from the same club); foreigners per window (work permits); **contract length by age**; academy rules (95 filter, promotion from 17); staff limits. The number of players in the squad is **not checked**: the group dropped the original 24-26 (December 2026).
+2. **Indicative — the code flags, the DoF decides** (severity `warning`). Squad quotas (under 21 / over 28), OVR cap, youth sell-on percentage. The DoF may go against them, but every warning it overrides must be justified in the decision's rationale (`against`, with the rule it answers); `missingJustifications()` checks this. Safety net: at window close, a quota below half its minimum (e.g. no under 21 at all) is a **strong** warning the DoF must justify in the window summary.
 3. **Strategy — the DoF's judgment**, not checked. The code feeds it the data a real DoF would weigh: budget compared with the division, the squad's age profile (`squadProfile()`), uncovered roles, and the rationales of the players already in the squad.
 
 ## Convention adopted
@@ -25,7 +25,7 @@ Defaults where the prompt gives a range; change them in `src/rules/rulebook.json
 | Scouts, League One / Championship | fixed | "1-2", "2-3" osservatori | max **2** / max **3** | treated as maximums |
 | Academy "limite" vs "target" | fixed | the same numbers (78/82/86) are called both | a **ceiling** on the average potential | |
 | Marquee wage ("colpo stagionale") | fixed | "salvo ok esplicito del DS" | **1 per season** | |
-| Squad size | fixed at close, indicative during the window | "24-26 giocatori" | **24-26** | |
+| Squad size | not checked (dropped by the group) | "24-26 giocatori" | – | |
 | Under-21 quota | indicative | "almeno 4-5" | **4** | strong warning at close below 2 |
 | Over-28 quota | indicative | "almeno 4-5" | **4** | over 28 = 28 or older; strong warning at close below 2 |
 | OVR cap | indicative | "scale indicative, si possono superare per occasioni vantaggiose" | per division | |

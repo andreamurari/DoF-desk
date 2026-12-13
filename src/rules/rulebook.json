@@ -2,8 +2,8 @@
   "version": 1,
   "source": "prompt/prompt-originale.md",
   "tiers": {
-    "fixed": "Code blocks it (severity error): budget, wage bill, wage cap, loans, foreigners per window, contract length by age, academy filter and promotion age, staff limits, squad size at window close.",
-    "indicative": "Code flags it (severity warning) and the DoF decides; any warning it overrides must be justified in the decision's rationale ('against'): squad quotas, OVR cap, squad size during the window, youth sell-on.",
+    "fixed": "Code blocks it (severity error): budget, wage bill, wage cap, loans, foreigners per window, contract length by age, academy filter and promotion age, staff limits.",
+    "indicative": "Code flags it (severity warning) and the DoF decides; any warning it overrides must be justified in the decision's rationale ('against'): squad quotas, OVR cap, youth sell-on. The number of players in the squad is not checked (the group's choice).",
     "strategy": "Not checked: the DoF's judgment, fed with the club's budget, squad age profile and existing rationales."
   },
   "conventions": {
@@ -33,8 +33,6 @@
       "maxFromSameClub": 2
     },
     "squad": {
-      "minSize": 24,
-      "maxSize": 26,
       "youngMaxAge": 21,
       "minYoung": 4,
       "experiencedMinAge": 28,

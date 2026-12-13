@@ -338,7 +338,7 @@ function deskHTML() {
     [money(w.budgetRemaining), `budget residuo (cartellini e ingaggi), su ${money(w.budgetStart)}`, w.budgetRemaining < 0 ? 'bad' : ''],
     [money(bill), `monte ingaggi a settimana (${money(bill * WEEKS())} all'anno)`, ''],
     [top ? money(top * g.wageCap.multipleOfHighestWage) : '–', top ? `tetto ingaggi: ${g.wageCap.multipleOfHighestWage}× il più alto (${money(top)})` : 'tetto ingaggi: serve almeno un ingaggio', ''],
-    [String(act.length), `giocatori in rosa (${g.squad.minSize}–${g.squad.maxSize} a fine finestra)`, act.length < g.squad.minSize || act.length > g.squad.maxSize ? 'warn' : ''],
+    [String(act.length), 'giocatori in rosa', ''],
     [String(prof.young.count), `under 21 (indicazione: almeno ${prof.young.indicativeMin})`, prof.young.count < prof.young.indicativeMin ? 'warn' : ''],
     [String(prof.experienced.count), `over 28 (indicazione: almeno ${prof.experienced.indicativeMin})`, prof.experienced.count < prof.experienced.indicativeMin ? 'warn' : ''],
     [`${prof.loans}/${g.loansIn.maxInSquad}`, 'giocatori in prestito in rosa', prof.loans > g.loansIn.maxInSquad ? 'bad' : ''],
@@ -1625,7 +1625,7 @@ function seasonCloseForm() {
     const leave = $$('.n-exp:checked').length + $$('.n-lin:checked').length;
     const back = $$('.n-lout:checked').length;
     const size = active().length - leave + back;
-    $('#n-sum').textContent = `Rosa dopo la chiusura: ${size} giocatori (${leave} escono, ${back} rientrano).${size < R.rulebook.general.squad.minSize ? ` Sotto il minimo di ${R.rulebook.general.squad.minSize}: va completata nel mercato estivo.` : ''}`;
+    $('#n-sum').textContent = `Rosa dopo la chiusura: ${size} giocatori (${leave} escono, ${back} rientrano).`;
   });
   $('#n-out').dataset.last = outcome0;
   $('#n-out').addEventListener('change', () => { outcomeTouched = true; });

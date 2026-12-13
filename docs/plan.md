@@ -101,7 +101,7 @@ The core of the app; independent of Claude.
   - wage cap (max 2× the highest earner, with an explicit "marquee signing" exception);
   - loans (max 5 in squad, max 2 from the same club);
   - foreigners per window;
-  - squad size, U21 and O28 quotas;
+  - U21 and O28 quotas (squad size: not checked, the group's choice);
   - remaining budget and wage bill;
   - academy filter (average potential by age, reject if max reaches 95).
 - **Automated tests** run with Node outside the artifact, so the rules can change without fear of breaking things.

@@ -170,7 +170,7 @@ export function createRules(rulebook) {
 
   /**
    * phase: 'window' (default) while the window is open, 'close' at window close.
-   * Size is indicative during the window and fixed at close. Quotas are always indicative;
+   * The number of players is not checked (the group's choice). Quotas are always indicative;
    * at close, a quota far below its minimum becomes a strong warning the DoF must justify.
    */
   function validateSquad(state, { phase = 'window' } = {}) {
@@ -178,11 +178,6 @@ export function createRules(rulebook) {
     const ps = state.players;
     const closing = phase === 'close';
     const v = [];
-    if (ps.length < s.minSize || ps.length > s.maxSize) {
-      v.push((closing ? err : warn)('squad.size', closing
-        ? `A fine finestra la rosa deve avere tra ${s.minSize} e ${s.maxSize} giocatori (ora ${ps.length}).`
-        : `La rosa ora ha ${ps.length} giocatori: a fine finestra deve stare tra ${s.minSize} e ${s.maxSize}.`, { size: ps.length }));
-    }
     const quota = (rule, count, min, label) => {
       if (count >= min) return;
       const strong = closing && count < min * s.strongAlertBelowFraction;
@@ -224,10 +219,6 @@ export function createRules(rulebook) {
     ];
     if (player.loan) checks.push(validateLoanIn(player, state));
     else if (years != null) checks.push(validateContract({ age: player.age, years }));
-    const size = state.players.length + 1;
-    if (size > g.squad.maxSize) {
-      checks.push(result([warn('squad.size', `Dopo l'acquisto la rosa sale a ${size}: a fine finestra deve tornare a massimo ${g.squad.maxSize}.`, { size })]));
-    }
     return merge(...checks);
   }
 

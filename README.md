@@ -12,7 +12,7 @@ It worked, but a chat has a weakness: over a long career the model has to *remem
 
 > **Hard rules live in code. Judgment lives in the model.**
 
-- **Code** validates everything deterministic: contract length by age, wage cap (max 2× the highest earner), max 5 loans (max 2 from the same club), foreigners per window, squad size and U21/O28 quotas, OVR caps per division, academy filters, staff star limits, remaining budget.
+- **Code** validates everything deterministic: contract length by age, wage cap (max 2× the highest earner), max 5 loans (max 2 from the same club), foreigners per window, U21/O28 quotas, OVR caps per division, academy filters, staff star limits, remaining budget.
 - **The model** does what needs judgment: spotting squad gaps, ranking candidates, setting prices and negotiation strategies, deciding on incoming offers, assessing academy prospects — and sounding like a real DoF.
 
 Every call to the model starts fresh with a compact, already-validated snapshot of the club, so nothing depends on chat history. Every proposal the model makes passes through the validators before you see it.

@@ -60,6 +60,7 @@
   "divisions": {
     "league-two": {
       "name": "League Two",
+      "table": { "teams": 24, "promoted": 3, "playoffs": [4, 7], "relegated": 2 },
       "ovr": { "starters": [58, 65], "cap": 67, "indicative": true },
       "foreignersPerWindow": 1,
       "loansIn": { "allowed": true, "minAge": 18, "maxAge": 21, "fromDivisions": ["premier-league", "championship"], "note": "Giovani 18-21 anni dalle Academy di Premier League e Championship." },
@@ -71,6 +72,7 @@
     },
     "league-one": {
       "name": "League One",
+      "table": { "teams": 24, "promoted": 2, "playoffs": [3, 6], "relegated": 4 },
       "ovr": { "starters": [65, 70], "cap": 72, "indicative": true },
       "foreignersPerWindow": 2,
       "loansIn": { "allowed": true, "minAge": null, "maxAge": 23, "fromDivisions": ["premier-league", "championship"], "note": "Under 21 dalle Academy di Premier e Championship, più esuberi di prima squadra fino a 23 anni dalla Championship." },
@@ -81,6 +83,7 @@
     },
     "championship": {
       "name": "Championship",
+      "table": { "teams": 24, "promoted": 2, "playoffs": [3, 6], "relegated": 3 },
       "ovr": { "starters": [70, 76], "cap": 78, "indicative": true },
       "foreignersPerWindow": 3,
       "loansIn": { "allowed": true, "minAge": null, "maxAge": 23, "fromDivisions": ["premier-league"], "note": "Giovani e riserve di Premier League fino a 23 anni." },
@@ -92,6 +95,7 @@
     },
     "premier-league": {
       "name": "Premier League",
+      "table": { "teams": 20, "promoted": 0, "playoffs": null, "relegated": 3 },
       "ovr": { "starters": [76, null], "cap": null, "indicative": true },
       "foreignersPerWindow": null,
       "loansIn": { "allowed": false, "note": "I prestiti si fanno in uscita: i nostri giovani vanno a crescere nelle serie inferiori." },

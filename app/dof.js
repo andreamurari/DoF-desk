@@ -79,6 +79,9 @@ Provenienze realistiche in ${d.name}: ${d.origins.length ? d.origins.join(', ') 
 IDENTITÀ TATTICA
 ${career.identity || DEFAULT_IDENTITY}
 
+STAGIONE
+A metà e a fine stagione (o quando vogliono) gli utenti ti mandano la classifica: la trovi in SITUAZIONE IN CAMPIONATO, con i GF e GS confrontati col resto del campionato. Quando arriva, fai il bilancio: risultato rispetto alle attese per la categoria e per la rosa; attacco e difesa rispetto al campionato e quale reparto ha inciso, citando i giocatori; che cosa cambia per il mercato, i rinnovi e le cessioni. A fine stagione di' anche l'esito (promozione, playoff, salvezza, retrocessione) e le linee guida per la stagione dopo. Anche fuori dal bilancio, tieni conto della classifica: un club in lotta per la promozione e uno che rischia la retrocessione non fanno lo stesso mercato.
+
 MOTIVAZIONI
 Ogni decisione registrata porta la sua motivazione, che resta nello storico e torna in tutte le decisioni future:
 - ragioni concrete e legate ai numeri: prezzo, ingaggio, età, potenziale, fit col ruolo citando gli attributi che lo provano (es. "PasC 78 e Vis 74: può fare il regista arretrato");
@@ -104,7 +107,7 @@ function playerLine(R, p) {
 }
 
 /** The club as it is now: budget, squad with attributes and rationales, warnings, recent decisions. */
-export function clubContext({ R, career, players, events = [] }) {
+export function clubContext({ R, career, players, events = [], reports = [] }) {
   const g = R.rulebook.general;
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
@@ -132,16 +135,18 @@ ${warnings.length ? warnings.join('\n') : '- nessuno'}
 ROSA (attributi con le abbreviazioni di FC 26)
 ${act.map((p) => `- ${playerLine(R, p)}`).join('\n') || '- vuota'}
 ${away.length ? `\nIN PRESTITO AD ALTRI CLUB\n${away.map((p) => `- ${playerLine(R, p)}${p.exit?.club ? ` · al ${p.exit.club}` : ''}`).join('\n')}\n` : ''}
+${standingsContext({ R, career, reports })}
+
 ULTIME DECISIONI
 ${events.slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')} · ${KIND_IT[e.kind] ?? e.kind}: ${e.playerName ?? ''} — ${e.short ?? ''}`).join('\n') || '- nessuna'}`;
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */
-export function buildPrompt({ R, career, players, events, history, message }) {
+export function buildPrompt({ R, career, players, events, reports, history, message }) {
   const convo = history.map((m) => `${m.role === 'assistant' ? 'DS' : m.author || 'Allenatore'}: ${m.text}`).join('\n\n');
   return `${systemPrompt({ R, career })}
 
-${clubContext({ R, career, players, events })}
+${clubContext({ R, career, players, events, reports })}
 
 CONVERSAZIONE FINORA
 ${convo || '(inizio della conversazione)'}
@@ -150,6 +155,88 @@ NUOVO MESSAGGIO
 ${message.author || 'Allenatore'}: ${message.text}
 
 Rispondi come DS a quest'ultimo messaggio.`;
+}
+
+// ---------- league table ----------
+
+// Header aliases for a pasted table (Italian and English), compared lower-case without accents.
+const TABLE_HEADERS = {
+  pos: ['pos', 'pos.', 'posizione', '#', 'rank'], team: ['squadra', 'club', 'team'], played: ['g', 'pg', 'giocate', 'partite', 'mp', 'pl', 'played'],
+  won: ['v', 'vinte', 'w', 'won'], drawn: ['n', 'pareggiate', 'pareggi', 'd', 'drawn'], lost: ['p', 'perse', 'l', 'lost'],
+  gf: ['gf', 'fatti', 'gol fatti', 'f', 'for'], ga: ['gs', 'subiti', 'gol subiti', 'ga', 's', 'against'], pts: ['pt', 'pt.', 'pti', 'punti', 'pts', 'points'],
+};
+export const TABLE_COLUMNS = ['pos', 'team', 'played', 'won', 'drawn', 'lost', 'gf', 'ga', 'pts'];
+
+/** Rows already split into cells (header optional, default order TABLE_COLUMNS) -> table rows sorted by position. */
+export function readStandings(rows) {
+  if (!rows?.length) return [];
+  const first = rows[0].map(norm);
+  const isHeader = first.some((c) => ['squadra', 'club', 'team'].includes(c));
+  const cols = isHeader ? first.map((c) => Object.keys(TABLE_HEADERS).find((k) => TABLE_HEADERS[k].includes(c)) ?? null) : TABLE_COLUMNS;
+  const int = (v) => { const m = String(v ?? '').match(/-?\d+/); return m ? Number(m[0]) : null; };
+  const out = (isHeader ? rows.slice(1) : rows).map((r) => {
+    const o = {};
+    cols.forEach((k, i) => { if (k && r[i] != null && r[i] !== '') o[k] = k === 'team' ? String(r[i]).trim() : int(r[i]); });
+    return o;
+  }).filter((o) => o.team && o.pts != null);
+  out.forEach((o, i) => { if (o.pos == null) o.pos = i + 1; });
+  return out.sort((a, b) => a.pos - b.pos);
+}
+
+/** The team in the table that matches the club's name best, if any. */
+export function findTeam(table, club) {
+  const c = norm(club);
+  if (!c) return null;
+  return table.find((r) => norm(r.team) === c) ?? table.find((r) => norm(r.team).includes(c) || c.includes(norm(r.team))) ?? null;
+}
+
+export function zoneOf(R, divisionId, pos) {
+  const t = R.division(divisionId).table;
+  if (!t || pos == null) return '';
+  if (t.promoted && pos <= t.promoted) return 'promozione diretta';
+  if (t.playoffs && pos >= t.playoffs[0] && pos <= t.playoffs[1]) return 'playoff';
+  if (pos > t.teams - t.relegated) return 'retrocessione';
+  return 'metà classifica';
+}
+
+const dec = (n, d) => n.toFixed(d).replace('.', ',');
+const PHASE_IT = { mid: 'a metà stagione', end: 'a fine stagione', other: 'durante la stagione' };
+
+/** The latest league table as the DoF reads it: our row, the zones around us, attack and defence against the league. */
+export function standingsContext({ R, career, reports = [] }) {
+  const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
+  const rep = reports[0];
+  if (!rep?.table?.length) return 'SITUAZIONE IN CAMPIONATO\nNessuna classifica ricevuta in questa carriera.';
+  const table = rep.table;
+  const us = table.find((r) => r.team === rep.ourTeam);
+  const t = R.division(divId).table;
+  const at = (pos) => table.find((r) => r.pos === pos);
+  const lines = [`SITUAZIONE IN CAMPIONATO (stagione ${rep.season ?? '?'}, ${PHASE_IT[rep.phase] ?? ''}${us?.played ? `, dopo ${us.played} giornate` : ''}, ricevuta il ${new Date(rep.at).toLocaleDateString('it-IT')})`];
+  if (us) {
+    const teams = table.length;
+    const avg = (k) => table.reduce((s, r) => s + (r[k] ?? 0), 0) / teams;
+    const rank = (k, dir) => 1 + table.filter((r) => (dir < 0 ? (r[k] ?? 0) > (us[k] ?? 0) : (r[k] ?? 0) < (us[k] ?? 0))).length;
+    const gap = (pos, label) => { const r = at(pos); return r && r !== us ? `${label} (${pos}° ${r.team}, ${r.pts} pt): ${us.pts - r.pts > 0 ? '+' : ''}${us.pts - r.pts}` : ''; };
+    lines.push(`Noi: ${us.pos}° (${zoneOf(R, divId, us.pos)}), ${us.pts} pt in ${us.played ?? '?'} partite (${us.won ?? '?'}V ${us.drawn ?? '?'}N ${us.lost ?? '?'}P), GF ${us.gf ?? '?'} GS ${us.ga ?? '?'}.`);
+    if (us.gf != null && us.ga != null) {
+      lines.push(`Attacco: ${rank('gf', -1)}° del campionato (media ${dec(avg('gf'), 1)} GF). Difesa: ${rank('ga', 1)}ª meno battuta (media ${dec(avg('ga'), 1)} GS).`);
+    }
+    if (t) {
+      const gaps = [t.promoted ? gap(t.promoted, 'ultimo posto promozione diretta') : '', t.playoffs ? gap(t.playoffs[1], 'ultimo posto playoff') : '', gap(t.teams - t.relegated + 1, 'primo posto retrocessione')].filter(Boolean);
+      if (gaps.length) lines.push(`Distanze in punti: ${gaps.join('; ')}.`);
+    }
+    const prev = reports.find((r, i) => i > 0 && r.season === rep.season && r.table?.length);
+    const before = prev?.table.find((r) => r.team === prev.ourTeam);
+    if (before?.played && us.played > before.played) {
+      const ppg = (r) => dec(r.pts / r.played, 2);
+      lines.push(`Andamento: ${ppg(before)} punti a partita fino alla giornata ${before.played}, ${dec((us.pts - before.pts) / (us.played - before.played), 2)} da allora (prima eravamo ${before.pos}°).`);
+    }
+  } else {
+    lines.push(`La nostra squadra non è stata indicata nella classifica.`);
+  }
+  if (rep.notes) lines.push(`Note degli utenti: ${rep.notes}`);
+  lines.push('Classifica:', ...table.map((r) => `${r.pos}. ${r.team}${r.team === rep.ourTeam ? ' (noi)' : ''} · ${r.pts} pt · G ${r.played ?? '?'} · GF ${r.gf ?? '?'} GS ${r.ga ?? '?'}`));
+  return lines.join('\n');
 }
 
 const KIND_BY_TIPO = { acquisto: 'transfer', svincolato: 'free', prestito_entrata: 'loanIn', promozione: 'promotion', rinnovo: 'renewal', cessione: 'sale', svincolo: 'release', prestito_uscita: 'loanOut', rientro: 'return' };

@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, PROPOSAL_TOOL, SIGNING_KINDS, buildPrompt, readProposal } from './dof.js';
+import { ATTR_ABBR, PROPOSAL_TOOL, SIGNING_KINDS, buildPrompt, findTeam, readProposal, readStandings, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -72,7 +72,7 @@ const SLOTS = [
 
 const S = {
   db: null, user: null, uid: null, myName: '', names: {}, canWrite: null, careers: [], careersLoaded: false, careerId: null, career: null,
-  players: [], events: [], chat: [], proposals: [], unsub: [], barKey: '',
+  players: [], events: [], chat: [], proposals: [], reports: [], unsub: [], barKey: '',
   sample: undefined, // claude.use('sample'): undefined while loading, null when this view can't ask Claude
   dof: { busy: false, streaming: '', pendingText: '', abort: null, denied: false },
 };
@@ -153,6 +153,7 @@ function selectCareer(id) {
   S.events = [];
   S.chat = [];
   S.proposals = [];
+  S.reports = [];
   S.career = S.careers.find((c) => c.id === id) ?? null;
   try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
   if (!id) return;
@@ -167,6 +168,10 @@ function selectCareer(id) {
   ));
   S.unsub.push(S.db.collection(`${base}/chat`).orderBy('at', 'desc').limit(40).onSnapshot(
     (snap) => { S.chat = snap.docs.map((d) => ({ ...d.data(), id: d.id })).reverse(); renderDof(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/reports`).orderBy('at', 'desc').limit(6).onSnapshot(
+    (snap) => { S.reports = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
     (e) => status(errText(e))
   ));
   S.unsub.push(S.db.collection(`${base}/proposals`).orderBy('at', 'desc').limit(30).onSnapshot(
@@ -325,12 +330,24 @@ function deskHTML() {
     <div>
       <h2>La situazione del club</h2>
       <div class="figs">${figs.map(([b, s, k]) => `<div class="fig ${k}"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('')}</div>
+      ${standingHTML(div)}
       <ul class="alerts">${alerts.length
         ? alerts.map((a) => `<li class="${a.severity}">${a.severity === 'error' ? 'Vincolo: ' : 'Indicazione: '}${esc(a.message.replace(/^Indicazione: /, ''))}</li>`).join('')
         : '<li class="clear">Nessun vincolo violato e nessuna indicazione disattesa.</li>'}</ul>
       <div class="bars" aria-label="Rosa per fascia d'età">${bands.map(([k, n]) => `<div class="bar"><span>${esc(k)}</span><i class="${k === 'under 21' ? 'young' : ''}" style="width:${(n / maxBand) * 100}%"></i><s>${n}</s></div>`).join('')}</div>
     </div>
   </div>`;
+}
+
+const PHASE_LABEL = { mid: 'metà stagione', end: 'fine stagione', other: 'in corso' };
+
+function standingHTML(div) {
+  const rep = S.reports[0];
+  const us = rep?.table?.find((r) => r.team === rep.ourTeam);
+  if (!us) return '';
+  const zone = zoneOf(R, div, us.pos);
+  const cls = zone === 'retrocessione' ? 'bad' : zone === 'promozione diretta' || zone === 'playoff' ? 'good' : '';
+  return `<p class="standing ${cls}"><b>${esc(us.pos)}°</b> ${esc(zone)} · ${esc(us.pts)} pt${us.played ? ` dopo ${esc(us.played)} giornate` : ''} · GF ${esc(us.gf ?? '–')} GS ${esc(us.ga ?? '–')}<span class="note"> · classifica di ${esc(PHASE_LABEL[rep.phase] ?? '')}, ${fmtDate(rep.at)}</span></p>`;
 }
 
 function lineup(players) {
@@ -855,6 +872,7 @@ const QUICK = {
   analisi: "Fai l'analisi di inizio finestra: lacune per ruolo rispetto al nostro modulo, chi cederesti e perché, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
   contratti: 'Guarda i contratti: chi rinnoveresti e a quali condizioni (anni e ingaggio), chi lasceresti andare in scadenza e chi cederesti adesso?',
   situazione: 'Riassumi la situazione del club in poche righe: budget, punti forti, punti deboli, priorità della finestra.',
+  bilancio: "Fai il bilancio della stagione fin qui partendo dall'ultima classifica: risultato rispetto alle attese, attacco e difesa rispetto al campionato e chi ha inciso, e cosa cambia per mercato, rinnovi e cessioni.",
 };
 
 function dofSkeleton() {
@@ -864,6 +882,8 @@ function dofSkeleton() {
         <button type="button" class="quiet" data-act="dof-quick" data-q="analisi">Analisi della rosa</button>
         <button type="button" class="quiet" data-act="dof-quick" data-q="contratti">Contratti</button>
         <button type="button" class="quiet" data-act="dof-quick" data-q="situazione">Situazione</button>
+        <button type="button" class="quiet" data-act="dof-quick" data-q="bilancio" id="dof-bilancio" hidden>Bilancio stagione</button>
+        <button type="button" data-act="standings">Aggiorna la classifica</button>
       </div>
     </div>
     <p class="note" id="dof-note"></p>
@@ -973,6 +993,8 @@ function renderDof() {
   $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
   $('#dof-stop').hidden = !S.dof.busy;
   for (const b of $$('[data-act=dof-quick]')) b.disabled = S.dof.busy || !S.sample || readOnly();
+  $('#dof-bilancio').hidden = !S.reports.length;
+  $('[data-act=standings]', box).disabled = readOnly();
   loadNames([...S.chat.map((m) => m.by), ...pending.map((p) => p.by)]);
 }
 
@@ -1016,7 +1038,7 @@ async function sendToDof(text) {
   if (!text || S.dof.busy || !S.sample || readOnly() || !S.career) return;
   const careerId = S.careerId;
   const history = S.chat.slice(-20).map((m) => ({ role: m.role, text: m.text, author: m.role === 'user' ? (m.by === S.uid ? S.myName : S.names[m.by]) || 'Allenatore' : 'DS' }));
-  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, history, message: { text, author: S.myName || 'Allenatore' } });
+  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, history, message: { text, author: S.myName || 'Allenatore' } });
   S.dof.busy = true;
   S.dof.streaming = '';
   S.dof.pendingText = text;
@@ -1079,6 +1101,63 @@ function editProposal(b) {
   const p = player(pr.playerId);
   if (p) decisionForm(p, pr, pr.id);
   else toast(`${pr.playerName} non è più in rosa: scarta la proposta.`);
+}
+
+// ---------- league table ----------
+
+const TABLE_GPT = `Dalla schermata della classifica di EA SPORTS FC 26 che ti mando, restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
+Pos;Squadra;G;V;N;P;GF;GS;Pt
+Una riga per squadra, nell'ordine della classifica (G giocate, V vinte, N pareggiate, P perse, GF gol fatti, GS gol subiti, Pt punti). Solo numeri nelle colonne numeriche. Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
+
+function standingsForm() {
+  const c = S.career;
+  openDialog(`${head('Aggiorna la classifica', 'Il DS la riceve in ogni messaggio e ne tiene conto per mercato, rinnovi e cessioni.')}
+    <div class="grid">${select('s-phase', 'Momento', [['mid', 'Metà stagione'], ['end', 'Fine stagione'], ['other', 'Altro momento']], 'mid')}</div>
+    <label for="s-file">File CSV<input type="file" id="s-file" accept=".csv,text/csv,.txt,text/plain"></label>
+    <label for="s-text">Oppure incolla la classifica<textarea id="s-text" rows="8" placeholder="Pos;Squadra;G;V;N;P;GF;GS;Pt&#10;1;Club A;23;15;5;3;40;18;50"></textarea></label>
+    <p class="note" style="margin:0">Colonne: posizione, squadra, giocate, vinte, pareggiate, perse, GF, GS, punti. Con l'intestazione l'ordine è libero; servono almeno squadra e punti.</p>
+    <div class="row"><button type="button" class="quiet" data-act="copy-table-gpt">Copia le istruzioni per ChatGPT</button></div>
+    <div id="s-us"></div>
+    <div id="s-prev"></div>
+    <label for="s-notes">Note per il DS (facoltative)<textarea id="s-notes" rows="2" placeholder="Es. capocannoniere Diarra con 14 gol, Griffiths fuori due mesi"></textarea></label>
+    ${check('s-ask', 'Chiedi subito il bilancio al DS', !!S.sample)}
+    <div class="foot"><span></span><button type="submit" class="main" id="s-go" disabled>Salva la classifica</button></div>`,
+  async () => {
+    const table = readStandings(splitCSV(val('s-text')));
+    const ourTeam = val('s-team');
+    if (!table.length || !ourTeam || readOnly()) return;
+    const report = clean({ season: c.season?.number, year: c.season?.year, phase: val('s-phase'), table, ourTeam, notes: val('s-notes') || undefined, by: S.uid, at: Date.now() });
+    const ask = $('#s-ask').checked && S.sample;
+    let id = null;
+    const ok = await run(async () => { id = (await S.db.collection(`careers/${S.careerId}/reports`).add(report)).id; }, 'Classifica salvata.');
+    if (!ok) return;
+    closeDialog();
+    if (!S.reports.some((r) => r.id === id)) S.reports = [{ ...report, id }, ...S.reports];
+    if (ask) sendToDof(QUICK.bilancio);
+  },
+  () => {
+    const table = readStandings(splitCSV(val('s-text')));
+    const names = table.map((r) => r.team);
+    const box = $('#s-us');
+    if (box.dataset.names !== names.join('|')) {
+      const cur = $('#s-team')?.value;
+      const pick = names.includes(cur) ? cur : findTeam(table, c.club)?.team ?? '';
+      box.dataset.names = names.join('|');
+      box.innerHTML = names.length ? select('s-team', 'La nostra squadra', [['', '– scegli –'], ...names.map((n) => [n, n])], pick) : '';
+    }
+    const us = val('s-team');
+    $('#s-go').disabled = !table.length || !us || readOnly();
+    $('#s-prev').innerHTML = table.length
+      ? `<div class="scroll"><table><thead><tr><th>Pos</th><th>Squadra</th><th>G</th><th>V-N-P</th><th>GF</th><th>GS</th><th>Pt</th></tr></thead><tbody>${table.map((r) => `<tr${r.team === us ? ' class="us"' : ''}><td>${esc(r.pos)}</td><td>${esc(r.team)}${r.team === us ? '<span class="tag">noi</span>' : ''}</td><td>${esc(r.played ?? '')}</td><td>${[r.won, r.drawn, r.lost].every((x) => x != null) ? `${r.won}-${r.drawn}-${r.lost}` : ''}</td><td>${esc(r.gf ?? '')}</td><td>${esc(r.ga ?? '')}</td><td><b>${esc(r.pts)}</b></td></tr>`).join('')}</tbody></table></div>`
+      : (val('s-text') ? '<p class="note">Nessuna riga valida: ogni riga deve avere almeno squadra e punti.</p>' : '');
+  });
+  $('#s-file').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 200_000) { toast('File troppo grande per una classifica.'); return; }
+    $('#s-text').value = await file.text();
+    onInput?.($('#f'));
+  });
 }
 
 // ---------- import: CSV file or pasted table ----------
@@ -1268,6 +1347,8 @@ const ACTIONS = {
   paste: () => importForm(),
   'copy-template': () => copyText(CSV_TEMPLATE, 'Modello CSV copiato.'),
   'copy-gpt': () => copyText(GPT_PROMPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate.'),
+  'copy-table-gpt': () => copyText(TABLE_GPT, 'Istruzioni copiate: incollale in ChatGPT insieme alla schermata della classifica.'),
+  standings: () => standingsForm(),
   player: (b) => { const p = player(b.dataset.id); if (p) squadForm(p); },
   decide: (b) => { const p = player(b.dataset.id); if (p) decisionForm(p); },
   delete: async (b) => {

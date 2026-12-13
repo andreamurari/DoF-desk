@@ -63,6 +63,11 @@ label>input,label>select,label>textarea{margin-top:4px;color:var(--ink);font-wei
 .fig b{display:block;font:700 clamp(28px,3.6vw,38px)/1.05 "Barlow Condensed",Inter,sans-serif}
 .fig span{font-size:14px;color:var(--soft)}
 .fig.bad b{color:var(--err)}.fig.warn b{color:var(--warn)}
+.standing{margin:14px 0 0;padding:10px 12px;border-radius:8px;background:var(--panel);font-size:15px}
+.standing b{font:700 22px/1 "Barlow Condensed",Inter,sans-serif;margin-right:4px}
+.standing.good{background:light-dark(#e6f4ec,#12301f);color:var(--ok)}
+.standing.bad{background:var(--errbg);color:var(--err)}
+tr.us td{background:var(--panel);font-weight:600}
 .alerts{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:8px}
 .alerts li{padding:10px 12px;border-radius:8px;font-size:15px}
 .alerts .error{background:var(--errbg);color:var(--err)}

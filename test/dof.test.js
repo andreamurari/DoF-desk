@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRules } from '../src/rules/validators.js';
-import { buildPrompt, clubContext, findPlayer, readProposal, systemPrompt } from '../app/dof.js';
+import { buildPrompt, clubContext, findPlayer, findTeam, readProposal, readStandings, standingsContext, systemPrompt, zoneOf } from '../app/dof.js';
 
 const R = createRules(JSON.parse(readFileSync(new URL('../src/rules/rulebook.json', import.meta.url), 'utf8')));
 
@@ -78,5 +78,48 @@ describe('the prompt', () => {
     const p = buildPrompt({ R, career, players, events: [], history: [{ role: 'user', text: 'ciao', author: 'Ale' }, { role: 'assistant', text: 'eccomi' }], message: { text: 'rinnoviamo Rossi', author: 'Ale' } });
     assert.match(p, /Ale: ciao\n\nDS: eccomi/);
     assert.match(p, /NUOVO MESSAGGIO\nAle: rinnoviamo Rossi/);
+  });
+});
+
+describe('league table', () => {
+  // Invented teams.
+  const rows = [
+    ['Pos', 'Squadra', 'G', 'V', 'N', 'P', 'GF', 'GS', 'Pt'],
+    ['2', 'Club B', '23', '14', '5', '4', '38', '20', '47'],
+    ['1', 'Club A', '23', '15', '5', '3', '40', '18', '50'],
+    ['3', 'Club di prova FC', '23', '13', '4', '6', '35', '25', '43'],
+    ['6', 'Club F', '23', '10', '6', '7', '30', '28', '36'],
+    ['21', 'Club U', '23', '5', '6', '12', '20', '35', '21'],
+  ];
+  const table = readStandings(rows);
+  test('reads a pasted table with a header, sorted by position', () => {
+    assert.deepEqual(table.map((r) => r.pos), [1, 2, 3, 6, 21]);
+    assert.deepEqual(table[2], { pos: 3, team: 'Club di prova FC', played: 23, won: 13, drawn: 4, lost: 6, gf: 35, ga: 25, pts: 43 });
+  });
+  test('reads it without a header in the default order', () => {
+    assert.equal(readStandings(rows.slice(1))[0].team, 'Club A');
+  });
+  test('finds our team by name', () => {
+    assert.equal(findTeam(table, 'Club di prova').team, 'Club di prova FC');
+  });
+  test('zones by division', () => {
+    assert.equal(zoneOf(R, 'league-one', 2), 'promozione diretta');
+    assert.equal(zoneOf(R, 'league-one', 6), 'playoff');
+    assert.equal(zoneOf(R, 'league-one', 21), 'retrocessione');
+    assert.equal(zoneOf(R, 'league-one', 12), 'metà classifica');
+    assert.equal(zoneOf(R, 'league-two', 3), 'promozione diretta');
+  });
+  test('the DoF reads our row, the gaps, attack and defence, and the trend', () => {
+    const earlier = { season: 3, phase: 'other', at: 1, ourTeam: 'Club di prova FC', table: [{ pos: 8, team: 'Club di prova FC', played: 10, pts: 14, gf: 12, ga: 12 }] };
+    const now = { season: 3, phase: 'mid', at: 2, ourTeam: 'Club di prova FC', table, notes: 'capocannoniere con 14 gol' };
+    const c = standingsContext({ R, career, reports: [now, earlier] });
+    assert.match(c, /Noi: 3° \(playoff\), 43 pt in 23 partite \(13V 4N 6P\), GF 35 GS 25/);
+    assert.match(c, /Attacco: 3° del campionato/);
+    assert.match(c, /Difesa: 3ª meno battuta/);
+    assert.match(c, /ultimo posto promozione diretta \(2° Club B, 47 pt\): -4/);
+    assert.match(c, /ultimo posto playoff \(6° Club F, 36 pt\): \+7/);
+    assert.match(c, /1,40 punti a partita fino alla giornata 10, 2,23 da allora \(prima eravamo 8°\)/);
+    assert.match(c, /Note degli utenti: capocannoniere/);
+    assert.match(standingsContext({ R, career, reports: [] }), /Nessuna classifica/);
   });
 });

@@ -213,3 +213,31 @@ describe('PlayStyles', () => {
     assert.match(prompt, /P S[^\n]*PlayStyles: Anticipo\+/);
   });
 });
+
+describe('season close', () => {
+  test('outcome from the final table, next division within the rulebook', () => {
+    assert.equal(dof.suggestedOutcome(R, 'league-one', 2), 'promoted');
+    assert.equal(dof.suggestedOutcome(R, 'league-one', 4), 'stayed');
+    assert.equal(dof.suggestedOutcome(R, 'league-one', 22), 'relegated');
+    assert.equal(dof.nextDivision(R, 'league-one', 'promoted'), 'championship');
+    assert.equal(dof.nextDivision(R, 'league-one', 'relegated'), 'league-two');
+    assert.equal(dof.nextDivision(R, 'premier-league', 'promoted'), 'premier-league');
+    assert.equal(dof.nextDivision(R, 'league-two', 'stayed'), 'league-two');
+  });
+  test('contracts ending this season, loans in and out', () => {
+    const ps = [
+      { id: 'a', name: 'Ends', contractUntil: 2027, status: 'active' }, { id: 'b', name: 'Stays', contractUntil: 2028, status: 'active' },
+      { id: 'c', name: 'Loan', contractUntil: null, loan: { parentClub: 'Big' }, status: 'active' }, { id: 'd', name: 'Away', contractUntil: 2027, status: 'loanedOut' },
+      { id: 'e', name: 'Gone', contractUntil: 2026, status: 'out' },
+    ];
+    const end = dof.seasonEnd(ps, 2026);
+    assert.deepEqual(end.expiring.map((p) => p.id), ['a']);
+    assert.deepEqual(end.loansIn.map((p) => p.id), ['c']);
+    assert.deepEqual(end.loansOut.map((p) => p.id), ['d']);
+  });
+  test('past seasons reach the prompt', () => {
+    const career = { club: 'Invented Town', division: 'championship', season: { number: 2, year: 2027 }, window: { label: 'Mercato estivo', budgetRemaining: 1000000 } };
+    const prompt = buildPrompt({ R, career, players: [], seasons: [{ number: 1, year: 2026, division: 'league-one', outcome: 'promoted', position: 2, points: 88, gf: 70, ga: 35, left: ['Old Man'] }], events: [], reports: [], history: [], message: { text: 'x', author: 'A' } });
+    assert.match(prompt, /Stagione 1 \(2026\/27\), League One: 2°, promossi · 88 pt · GF 70 GS 35 · usciti a fine contratto o prestito: Old Man/);
+  });
+});

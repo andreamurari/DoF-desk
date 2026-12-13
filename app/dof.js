@@ -114,7 +114,7 @@ export function squadByRole(players) {
 
 const eur = (n) => (n == null ? '–' : '€' + Math.round(n).toLocaleString('it-IT', { useGrouping: 'always' }));
 const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-const KIND_IT = { transfer: 'acquisto', free: 'svincolato', loanIn: 'prestito in entrata', promotion: "promozione dall'Academy", renewal: 'rinnovo', sale: 'cessione', release: 'svincolo', loanOut: 'prestito in uscita', return: 'rientro dal prestito' };
+const KIND_IT = { transfer: 'acquisto', free: 'svincolato', loanIn: 'prestito in entrata', promotion: "promozione dall'Academy", renewal: 'rinnovo', sale: 'cessione', release: 'svincolo', loanOut: 'prestito in uscita', return: 'rientro dal prestito', expired: 'fine contratto', loanEnd: 'fine prestito' };
 
 /** The DoF's standing instructions: role, how we work, the club's rules (from the rulebook), identity. */
 export function systemPrompt({ R, career }) {
@@ -200,7 +200,7 @@ function playerLine(R, p) {
 }
 
 /** The club as it is now: budget, squad with attributes and rationales, warnings, recent decisions. */
-export function clubContext({ R, career, players, events = [], reports = [], candidates = [] }) {
+export function clubContext({ R, career, players, events = [], reports = [], candidates = [], seasons = [] }) {
   const g = R.rulebook.general;
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
@@ -234,16 +234,18 @@ ${candidatesContext({ R, career, players, candidates })}
 
 ${standingsContext({ R, career, reports })}
 
+${seasonsContext({ R, seasons })}
+
 ULTIME DECISIONI
 ${events.slice(0, 15).map((e) => `- ${new Date(e.at).toLocaleDateString('it-IT')} · ${KIND_IT[e.kind] ?? e.kind}: ${e.playerName ?? ''} — ${e.short ?? ''}`).join('\n') || '- nessuna'}`;
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */
-export function buildPrompt({ R, career, players, events, reports, candidates, history, message }) {
+export function buildPrompt({ R, career, players, events, reports, candidates, seasons, history, message }) {
   const convo = history.map((m) => `${m.role === 'assistant' ? 'DS' : m.author || 'Allenatore'}: ${m.text}`).join('\n\n');
   return `${systemPrompt({ R, career })}
 
-${clubContext({ R, career, players, events, reports, candidates })}
+${clubContext({ R, career, players, events, reports, candidates, seasons })}
 
 CONVERSAZIONE FINORA
 ${convo || '(inizio della conversazione)'}
@@ -294,6 +296,45 @@ export function zoneOf(R, divisionId, pos) {
   if (t.playoffs && pos >= t.playoffs[0] && pos <= t.playoffs[1]) return 'playoff';
   if (pos > t.teams - t.relegated) return 'retrocessione';
   return 'metà classifica';
+}
+
+// ---------- season close (phase 6) ----------
+
+export const OUTCOME_IT = { promoted: 'promossi', relegated: 'retrocessi', stayed: 'salvi, stessa categoria' };
+
+/** The outcome the final table suggests: promoted from the direct places, relegated from the bottom ones. */
+export function suggestedOutcome(R, divisionId, pos) {
+  const z = zoneOf(R, divisionId, pos);
+  return z === 'promozione diretta' ? 'promoted' : z === 'retrocessione' ? 'relegated' : 'stayed';
+}
+
+/** The division after the outcome, within the rulebook's divisions (no promotion above the top one). */
+export function nextDivision(R, divisionId, outcome) {
+  const order = R.rulebook.divisionOrder;
+  const i = order.indexOf(divisionId);
+  if (i < 0) return divisionId;
+  const j = outcome === 'promoted' ? i + 1 : outcome === 'relegated' ? i - 1 : i;
+  return order[Math.max(0, Math.min(order.length - 1, j))];
+}
+
+/**
+ * Who the season close touches: contracts ending this season (contractUntil up to year + 1, as a contract "until
+ * 2027" ends in June 2027, at the end of 2026/27), loans in that end, players out on loan who come back.
+ */
+export function seasonEnd(players, year) {
+  const act = players.filter((p) => (p.status ?? 'active') === 'active');
+  return {
+    expiring: act.filter((p) => !p.loan && p.contractUntil != null && p.contractUntil <= year + 1),
+    loansIn: act.filter((p) => p.loan),
+    loansOut: players.filter((p) => p.status === 'loanedOut'),
+  };
+}
+
+function seasonsContext({ R, seasons }) {
+  if (!seasons?.length) return 'STAGIONI CONCLUSE\nNessuna in questa carriera.';
+  const div = (id) => { try { return R.division(id).name; } catch { return id; } };
+  return `STAGIONI CONCLUSE
+${seasons.map((s) => `- Stagione ${s.number} (${s.year}/${String(s.year + 1).slice(2)}), ${div(s.division)}: ${s.position ? `${s.position}°, ` : ''}${OUTCOME_IT[s.outcome] ?? s.outcome}${s.points != null ? ` · ${s.points} pt` : ''}${s.gf != null ? ` · GF ${s.gf} GS ${s.ga}` : ''}${s.left?.length ? ` · usciti a fine contratto o prestito: ${s.left.join(', ')}` : ''}${s.notes ? ` · note: ${s.notes}` : ''}`).join('\n')}`;
 }
 
 // ---------- candidates (phase 4) ----------
@@ -361,8 +402,10 @@ const PHASE_IT = { mid: 'a metà stagione', end: 'a fine stagione', other: 'dura
 /** The latest league table as the DoF reads it: our row, the zones around us, attack and defence against the league. */
 export function standingsContext({ R, career, reports = [] }) {
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
+  // Only this season's tables: last season's final one is in STAGIONI CONCLUSE.
+  reports = reports.filter((r) => r.season == null || r.season === career.season?.number);
   const rep = reports[0];
-  if (!rep?.table?.length) return 'SITUAZIONE IN CAMPIONATO\nNessuna classifica ricevuta in questa carriera.';
+  if (!rep?.table?.length) return 'SITUAZIONE IN CAMPIONATO\nNessuna classifica ricevuta in questa stagione.';
   const table = rep.table;
   const us = table.find((r) => r.team === rep.ourTeam);
   const t = R.division(divId).table;

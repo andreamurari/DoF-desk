@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, CANDIDATE_STATUS, parsePlayStyles, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, CANDIDATE_STATUS, OUTCOME_IT, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -46,7 +46,7 @@ const ROLE_ATTRS = {
   ATT: ['Finalizzazione', 'Velocità scatto', 'Accelerazione', 'Precisione di testa', 'Forza', 'Posizionamento in attacco'],
 };
 const REASONS = [['fit', 'Fit col ruolo'], ['price', 'Prezzo'], ['wage', 'Ingaggio'], ['age', 'Età'], ['potential', 'Potenziale'], ['resale', 'Rivendita'], ['offer', 'Offerta'], ['contract', 'Contratto'], ['other', 'Altro']];
-const KIND = { transfer: 'Acquisto', free: 'Svincolato', loanIn: 'Prestito in entrata', promotion: "Promozione dall'Academy", renewal: 'Rinnovo', sale: 'Cessione', release: 'Svincolo', loanOut: 'Prestito in uscita', return: 'Rientro dal prestito' };
+const KIND = { transfer: 'Acquisto', free: 'Svincolato', loanIn: 'Prestito in entrata', promotion: "Promozione dall'Academy", renewal: 'Rinnovo', sale: 'Cessione', release: 'Svincolo', loanOut: 'Prestito in uscita', return: 'Rientro dal prestito', expired: 'Fine contratto', loanEnd: 'Fine prestito' };
 // Data saved during the short English version of the app (12/12/2026) is converted on read.
 const EN_TO_IT_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'TS', RWB: 'TD', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
 const WINDOW_IT = { 'Summer window': 'Mercato estivo', 'January window': 'Mercato invernale' };
@@ -156,6 +156,7 @@ function selectCareer(id) {
   S.reports = [];
   S.candidates = [];
   S.searches = [];
+  S.seasons = [];
   S.career = S.careers.find((c) => c.id === id) ?? null;
   try { if (id) localStorage.setItem('dof.career', id); } catch { /* storage unavailable */ }
   if (!id) return;
@@ -174,6 +175,10 @@ function selectCareer(id) {
   ));
   S.unsub.push(S.db.collection(`${base}/candidates`).orderBy('at', 'desc').limit(80).onSnapshot(
     (snap) => { S.candidates = snap.docs.map((d) => ({ ...d.data(), id: d.id })); render(); },
+    (e) => status(errText(e))
+  ));
+  S.unsub.push(S.db.collection(`${base}/seasons`).orderBy('at', 'desc').limit(5).onSnapshot(
+    (snap) => { S.seasons = snap.docs.map((d) => ({ ...d.data(), id: d.id })); },
     (e) => status(errText(e))
   ));
   S.unsub.push(S.db.collection(`${base}/searches`).orderBy('at', 'desc').limit(30).onSnapshot(
@@ -292,7 +297,7 @@ function renderHeader() {
     ? `<label for="career-select" class="note" style="color:#dbe4ff">Carriera</label><select id="career-select" style="width:auto">${S.careers.map((x) => `<option value="${esc(x.id)}"${x.id === S.careerId ? ' selected' : ''}>${esc(x.club || 'Senza nome')}</option>`).join('')}</select>`
     : '';
   bar.innerHTML = sel
-    + (c ? `<button type="button" data-act="career-edit"${dis()}>Impostazioni</button>` : '')
+    + (c ? `<button type="button" data-act="season-close"${dis()}>Chiudi la stagione</button><button type="button" data-act="career-edit"${dis()}>Impostazioni</button>` : '')
     + (S.db && S.careers.length ? `<button type="button" data-act="career-new"${dis()}>Nuova carriera</button>` : '');
 }
 
@@ -349,10 +354,11 @@ function deskHTML() {
   </div>`;
 }
 
+const seasonReports = () => S.reports.filter((r) => r.season == null || r.season === S.career?.season?.number);
 const PHASE_LABEL = { mid: 'metà stagione', end: 'fine stagione', other: 'in corso' };
 
 function standingHTML(div) {
-  const rep = S.reports[0];
+  const rep = seasonReports()[0];
   const us = rep?.table?.find((r) => r.team === rep.ourTeam);
   if (!us) return '';
   const zone = zoneOf(R, div, us.pos);
@@ -1219,6 +1225,142 @@ function windowCloseForm() {
   });
 }
 
+// ---------- season close: outcome, division, contracts and loans that end, ages, the summer window ----------
+
+function seasonCloseForm() {
+  const c = S.career;
+  const year = c.season?.year ?? new Date().getFullYear();
+  const number = c.season?.number ?? 1;
+  const div = safeDivision(c);
+  const rep = S.reports.find((r) => r.season === number && r.table?.length && r.ourTeam);
+  const us = rep?.table.find((r) => r.team === rep.ourTeam) ?? null;
+  const outcome0 = us ? suggestedOutcome(R, div, us.pos) : 'stayed';
+  const end = seasonEnd(S.players, year);
+  const box = (cls, p, label, on = true) => `<label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" class="${cls}" data-id="${esc(p.id)}" style="width:22px;min-height:22px"${on ? ' checked' : ''}> ${label}</label>`;
+  const who = (p) => `<b>${esc(p.name)}</b> <span class="note">${esc(p.position ?? '')} · ${esc(p.age ?? '–')} anni · OVR ${esc(p.ovr ?? '–')}</span>`;
+  openDialog(`${head(`Chiudi la stagione ${number} (${seasonLabel(year)})`, `${divName(div)}${us ? ` · ${us.pos}° con ${us.pts} pt, GF ${us.gf ?? '–'} GS ${us.ga ?? '–'} (${PHASE_LABEL[rep.phase] ?? 'classifica'})` : ' · nessuna classifica di questa stagione: aggiungila dal DS per averla nel bilancio'}`)}
+    <fieldset><legend>Esito</legend>
+      <div class="grid">
+        ${select('n-out', 'Com\'è andata', [['promoted', 'Promossi'], ['stayed', 'Salvi, stessa categoria'], ['relegated', 'Retrocessi']], outcome0)}
+        ${select('n-div', 'Categoria della prossima stagione', R.rulebook.divisionOrder.map((id) => [id, divName(id)]), nextDivision(R, div, outcome0))}
+      </div>
+      ${us && zoneOf(R, div, us.pos) === 'playoff' ? '<p class="note" style="margin:0">Eravate in zona playoff: se li avete vinti, scegli "Promossi".</p>' : ''}
+      <p class="note" style="margin:0">Con la nuova categoria cambiano le regole del club che l'app controlla (prestiti, stranieri, quote).</p>
+    </fieldset>
+    <fieldset><legend>Contratti in scadenza (${end.expiring.length})</legend>
+      ${end.expiring.length ? `<p class="note" style="margin:0">Scadono a fine stagione: con la spunta lasciano il club a parametro zero. Se uno l'avete rinnovato, togli la spunta e registra il rinnovo dalla sua scheda.</p>${end.expiring.map((p) => box('n-exp', p, `${who(p)} <span class="note">fino al ${esc(p.contractUntil)}</span>`)).join('')}` : '<p class="note" style="margin:0">Nessun contratto scade quest\'anno.</p>'}
+    </fieldset>
+    <fieldset><legend>Prestiti</legend>
+      ${end.loansIn.map((p) => box('n-lin', p, `${who(p)} <span class="note">torna al ${esc(p.loan?.parentClub || 'club proprietario')}</span>`)).join('') || ''}
+      ${end.loansOut.map((p) => box('n-lout', p, `${who(p)} <span class="note">rientra dal prestito</span>`)).join('') || ''}
+      ${!end.loansIn.length && !end.loansOut.length ? '<p class="note" style="margin:0">Nessun prestito in corso.</p>' : ''}
+    </fieldset>
+    <fieldset><legend>Prossima stagione</legend>
+      <div class="grid">
+        ${field('n-budget', 'Budget del mercato estivo, cartellini e ingaggi (€)', c.window?.budgetRemaining ?? '', 'type="number" min="0" inputmode="numeric" required')}
+      </div>
+      ${check('n-age', "Aggiungi un anno all'età di tutti i giocatori", true)}
+      <label for="n-notes">Note sulla stagione (facoltative)<textarea id="n-notes" rows="2" placeholder="es. capocannoniere, coppe, infortuni pesanti"></textarea></label>
+      <p class="note" id="n-sum" style="margin:0"></p>
+      ${check('n-ask', 'Chiedi al DS il bilancio e le priorità per il mercato estivo', !!S.sample)}
+    </fieldset>
+    <div class="foot"><span class="note">Si apre la stagione ${number + 1} (${seasonLabel(year + 1)}) con il mercato estivo.</span><button type="submit" class="main"${dis()}>Chiudi la stagione</button></div>`,
+  async () => {
+    const budget = num(val('n-budget'));
+    if (budget == null) { toast('Indica il budget del mercato estivo.'); return; }
+    const ids = (cls) => $$(`.${cls}`).filter((i) => i.checked).map((i) => i.dataset.id);
+    const expired = ids('n-exp').map(player).filter(Boolean);
+    const loanEnds = ids('n-lin').map(player).filter(Boolean);
+    const returns = ids('n-lout').map(player).filter(Boolean);
+    const outcome = val('n-out');
+    const division = val('n-div');
+    const notes = val('n-notes');
+    const ageUp = $('#n-age').checked;
+    const ask = $('#n-ask').checked && S.sample;
+    const leaving = new Set([...expired, ...loanEnds].map((p) => p.id));
+    const now = Date.now();
+    const ok = await run(async () => {
+      for (const p of expired) {
+        await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ status: 'out', exit: { kind: 'expired', season: number, at: now } }));
+        await addEvent({ type: 'decision', kind: 'expired', playerId: p.id, playerName: p.name, short: `Contratto scaduto (fino al ${p.contractUntil})`, fee: 0, cost: 0 });
+      }
+      for (const p of loanEnds) {
+        await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update(clean({ status: 'out', exit: { kind: 'loanEnd', club: p.loan?.parentClub, season: number, at: now } }));
+        await addEvent({ type: 'decision', kind: 'loanEnd', playerId: p.id, playerName: p.name, short: `Torna al ${p.loan?.parentClub || 'club proprietario'}`, fee: 0, cost: 0 });
+      }
+      for (const p of returns) {
+        await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update({ status: 'active', exit: null });
+        await addEvent({ type: 'decision', kind: 'return', playerId: p.id, playerName: p.name, short: 'Rientro a fine stagione', fee: 0, cost: 0 });
+      }
+      if (ageUp) {
+        for (const p of S.players.filter((x) => ['active', 'loanedOut', undefined].includes(x.status) && !leaving.has(x.id) && x.age != null)) {
+          await S.db.doc(`careers/${S.careerId}/players/${p.id}`).update({ age: p.age + 1 });
+        }
+      }
+      await S.db.collection(`careers/${S.careerId}/seasons`).add(clean({
+        number, year, division: div, outcome, nextDivision: division,
+        position: us?.pos, points: us?.pts, gf: us?.gf, ga: us?.ga, table: rep?.table, ourTeam: rep?.ourTeam,
+        left: [...expired, ...loanEnds].map((p) => p.name), returned: returns.map((p) => p.name), notes: notes || undefined, by: S.uid, at: now,
+      }));
+      // The division in the season record is the one just played; the career moves on.
+      await S.db.doc(`careers/${S.careerId}`).update({
+        division,
+        season: { number: number + 1, year: year + 1, marqueeUsed: 0 },
+        window: { label: 'Mercato estivo', budgetStart: budget, budgetRemaining: budget, foreignersSigned: 0, openedAt: now },
+      });
+    }, `Stagione ${number} chiusa: si apre la ${number + 1} in ${divName(division)}.`);
+    if (!ok) return;
+    closeDialog();
+    if (ask) {
+      await new Promise((r) => setTimeout(r, 400));
+      const names = (xs) => (xs.length ? xs.map((p) => p.name).join(', ') : 'nessuno');
+      sendToDof(`Si è chiusa la stagione ${number} (${seasonLabel(year)}) in ${divName(div)}${us ? `: ${us.pos}° con ${us.pts} punti, GF ${us.gf ?? '?'} GS ${us.ga ?? '?'}` : ''}. Esito: ${OUTCOME_IT[outcome]}; la prossima stagione giochiamo in ${divName(division)}. Usciti a fine contratto: ${names(expired)}. Prestiti finiti: ${names(loanEnds)}. Rientrati dal prestito: ${names(returns)}. Budget del mercato estivo: ${money(budget)}.${notes ? ` Note: ${notes}.` : ''} Fai il bilancio della stagione e dammi le priorità per il mercato estivo: cosa cambia con le regole della categoria, le lacune per ruolo dopo le uscite, i contratti che scadono l'anno prossimo e i giovani da far crescere.`);
+    }
+  },
+  () => {
+    const out = val('n-out');
+    if ($('#n-out').dataset.last !== out) { $('#n-out').dataset.last = out; setVal('n-div', nextDivision(R, div, out)); }
+    const leave = $$('.n-exp:checked').length + $$('.n-lin:checked').length;
+    const back = $$('.n-lout:checked').length;
+    const size = active().length - leave + back;
+    $('#n-sum').textContent = `Rosa dopo la chiusura: ${size} giocatori (${leave} escono, ${back} rientrano).${size < R.rulebook.general.squad.minSize ? ` Sotto il minimo di ${R.rulebook.general.squad.minSize}: va completata nel mercato estivo.` : ''}`;
+  });
+  $('#n-out').dataset.last = outcome0;
+}
+
+// ---------- paste a conversation: the DoF extracts the decisions as cards to confirm ----------
+
+const CONVO_MAX = 60000;
+
+function pasteConversationForm() {
+  openDialog(`${head('Incolla una conversazione', 'Il DS ne estrae le decisioni prese e le prepara come schede da confermare: non registra niente da solo.')}
+    <label for="cv-text">Conversazione<textarea id="cv-text" rows="12" placeholder="Incolla qui la chat: per esempio quella con il DS che usavate prima su ChatGPT o Claude, o i messaggi del gruppo."></textarea></label>
+    <p class="note" id="cv-n" style="margin:0"></p>
+    <p class="note" style="margin:0">Legge solo le decisioni prese davvero (acquisti chiusi, rinnovi, cessioni, svincoli, prestiti, rientri) con le cifre e le motivazioni dette lì. Salta quelle già registrate e quelle a cui mancano cifre, e ti dice cosa ha saltato. Se c'è una classifica di profili ancora aperta, la salva nel Mercato.</p>
+    <div class="foot"><span></span><button type="submit" class="main" id="cv-go" disabled>Estrai le decisioni</button></div>`,
+  () => {
+    const t = val('cv-text');
+    if (!t || t.length > CONVO_MAX) return;
+    closeDialog();
+    sendToDof(`Ti incollo qui sotto una conversazione avvenuta fuori da questa app (tra l'allenatore e un DS, o del gruppo). Leggila e trova le decisioni prese davvero, non le ipotesi o le idee scartate: acquisti chiusi, rinnovi, cessioni, svincoli, prestiti in uscita, rientri.
+- Per ognuna chiama proponi_decisione con le cifre e le motivazioni come risultano dalla conversazione: ragioni con le prove citate lì, i "nonostante" detti, una forma breve.
+- Salta quelle già registrate (ULTIME DECISIONI e la rosa: per esempio l'acquisto di un giocatore che è già in rosa) e quelle a cui mancano dati necessari (cifre, anni): non inventare niente.
+- Se c'è una classifica di profili per un ruolo ancora aperta, salvala con classifica_candidati.
+- Se lo strumento respinge una decisione, non forzarla: riportala nell'elenco finale con il motivo.
+Alla fine scrivi un elenco breve: proposte create, decisioni saltate e perché, cose da chiarire.
+
+CONVERSAZIONE INCOLLATA (${t.length} caratteri)
+<<<
+${t}
+>>>`, { shown: `Ho incollato una conversazione (${t.length.toLocaleString('it-IT')} caratteri): estrai le decisioni da registrare.` });
+  },
+  () => {
+    const n = val('cv-text').length;
+    $('#cv-n').textContent = n ? `${n.toLocaleString('it-IT')} caratteri${n > CONVO_MAX ? ` · troppo lunga: massimo ${CONVO_MAX.toLocaleString('it-IT')}, incollane una parte alla volta` : ''}` : '';
+    $('#cv-go').disabled = !n || n > CONVO_MAX || !S.sample || readOnly() || S.dof.busy;
+  });
+}
+
 // ---------- the DoF: chat and proposals ----------
 
 const QUICK = {
@@ -1238,6 +1380,7 @@ function dofSkeleton() {
         <button type="button" class="quiet" data-act="dof-quick" data-q="situazione">Situazione</button>
         <button type="button" class="quiet" data-act="dof-quick" data-q="bilancio" id="dof-bilancio" hidden>Bilancio stagione</button>
         <button type="button" data-act="standings">Aggiorna la classifica</button>
+        <button type="button" data-act="paste-convo">Incolla una conversazione</button>
       </div>
     </div>
     <p class="note" id="dof-note"></p>
@@ -1347,8 +1490,9 @@ function renderDof() {
   $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
   $('#dof-stop').hidden = !S.dof.busy;
   for (const b of $$('[data-act=dof-quick]')) b.disabled = S.dof.busy || !S.sample || readOnly();
-  $('#dof-bilancio').hidden = !S.reports.length;
+  $('#dof-bilancio').hidden = !seasonReports().length;
   $('[data-act=standings]', box).disabled = readOnly();
+  $('[data-act=paste-convo]', box).disabled = S.dof.busy || !S.sample || readOnly();
   loadNames([...S.chat.map((m) => m.by), ...pending.map((p) => p.by)]);
 }
 
@@ -1387,21 +1531,24 @@ async function proposeFromDof(input, created) {
   return { esito: 'proposta creata: in attesa che un utente la confermi', effetto_sul_budget: costLine(cost), indicazioni_superate: v.warnings.map((w) => w.message) };
 }
 
-async function sendToDof(text) {
+// shown: what the chat keeps in place of the message, when the message itself is too long to store (a pasted
+// conversation): the DoF reads text, the group sees shown.
+async function sendToDof(text, { shown } = {}) {
   text = String(text ?? '').trim();
+  const display = shown ?? text;
   if (!text || S.dof.busy || !S.sample || readOnly() || !S.career) return;
   const careerId = S.careerId;
   const history = S.chat.slice(-20).map((m) => ({ role: m.role, text: m.text, author: m.role === 'user' ? (m.by === S.uid ? S.myName : S.names[m.by]) || 'Allenatore' : 'DS' }));
-  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, history, message: { text, author: S.myName || 'Allenatore' } });
+  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, seasons: S.seasons, history, message: { text, author: S.myName || 'Allenatore' } });
   S.dof.busy = true;
   S.dof.streaming = '';
-  S.dof.pendingText = text;
+  S.dof.pendingText = display;
   S.dof.abort = new AbortController();
   $('#dof-text').value = '';
   renderDof();
   const created = [];
   try {
-    await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text, by: S.uid, at: Date.now() });
+    await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text: display, by: S.uid, at: Date.now() });
     S.dof.pendingText = '';
     const out = await S.sample(prompt, {
       tools: [
@@ -1423,7 +1570,7 @@ async function sendToDof(text) {
     else if (e?.code === 'rate_limited') toast('Troppe richieste al DS: riprova tra qualche minuto.');
     else if (e?.code === 'invalid_argument') { S.canWrite = false; toast(errText(e)); }
     else toast('Il DS non ha risposto: riprova.');
-    if (S.dof.pendingText) $('#dof-text').value = text;
+    if (S.dof.pendingText && !shown) $('#dof-text').value = text;
   } finally {
     S.dof.busy = false;
     S.dof.streaming = '';
@@ -1749,6 +1896,8 @@ const ACTIONS = {
   },
   'copy-cand-gpt': () => copyText(CAND_GPT, 'Istruzioni copiate: incollale in ChatGPT insieme alle schermate dei candidati.'),
   'window-close': () => windowCloseForm(),
+  'season-close': () => S.career && seasonCloseForm(),
+  'paste-convo': () => pasteConversationForm(),
   'compose-short': () => composeShort($('#p-name') ? val('p-name') : dlg.dataset.player),
 };
 

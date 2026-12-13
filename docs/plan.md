@@ -129,7 +129,7 @@ Done:
 - **League table**: at mid and end of season (or any time) the group pastes the table (`careers/{id}/reports`). The desk shows our position and zone; the DoF gets our row, the gaps to the promotion, play-off and relegation places (zones per division in the rulebook, `divisions.*.table`), attack and defence ranked against the league, the trend since the previous table and the users' notes, and is asked for a season review on save.
 
 Next:
-- **Paste a conversation**: paste a chat held elsewhere and the model extracts the decisions taken, one card each.
+- **Paste a conversation** (done): paste a chat held elsewhere (up to 60,000 characters); the DoF proposes the decisions actually taken, one card each through the usual tool and checks, skips those already recorded or missing figures and lists what it skipped. The chat keeps a one-line note, not the pasted text.
 - **The DoF's notebook** (memory layer 3): plans and promises the DoF wants to remember.
 - Structured analysis cards (gaps, budget split by position) if the chat answers prove too loose.
 
@@ -146,7 +146,7 @@ How the group works the market: for a role they get 4-5 profiles, the DoF ranks 
 
 - PlayStyles on squad players and profiles (form, CSV column `PlayStyles`, chat), kept as the game writes them, a PlayStyle+ with a trailing "+". They are not in the computed fit: names change with the game's language, so matching them in code would be fragile. The DoF weighs them against the role and cites them in its reasons.
 
-**Still open:** nothing for now; next is phase 3's "paste a conversation" or phase 6's season rollover.
+**Still open:** nothing for now.
 - Dropped: a step-by-step offer plan and negotiation log, since the group negotiates in FC and brings only the outcome.
 
 ## Phase 5 — Ongoing management
@@ -159,9 +159,8 @@ How the group works the market: for a role they get 4-5 profiles, the DoF ranks 
 
 ## Phase 6 — Window close & new season
 
-- Auto-generated end-of-window log.
-- Season rollover: ages, contract expiries, loan returns.
-- Promotion or relegation: the division changes, and so do the rules applied.
+- Auto-generated end-of-window log (done, see phase 4).
+- **Season close** (done): outcome suggested by the final table (direct promotion and relegation places; play-offs left to the user), next division within the rulebook, contracts ending this season (`contractUntil` ≤ year + 1) leaving at zero cost unless unticked, loans in ending, players out on loan coming back, ages + 1, the summer window opened with its budget. The season is saved in `careers/{id}/seasons` and reaches the DoF's prompt (STAGIONI CONCLUSE); the current-table block only reads this season's tables. Optional season review by the DoF.
 - JSON export/import: backup, and a path to a future level-3 migration.
 
 ## Phase 7 — Beta

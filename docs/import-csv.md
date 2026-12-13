@@ -14,7 +14,7 @@ With a header row the column order is free and the names are matched case- and a
 | Alternative positions | Ruoli alternativi, Altri ruoli, Alt | list separated by commas, slashes or spaces |
 | OVR, Potential | OVR, Overall / Pot, Potenziale, Potential | number |
 | Nationality | Naz, Nazionalità, Nation, Nationality | three-letter code (ENG, SCO, WAL, NIR, IRL count as home nations) |
-| Weekly wage, Market value | Ingaggio, Stipendio, Wage / Valore, Valore di mercato, Value | `6500`, `£6.500`, `5k`, `£1,2M` |
+| Weekly wage, Market value | Ingaggio, Stipendio, Wage / Valore, Valore di mercato, Value | `6500`, `€6.500`, `5k`, `€1,2M` (amounts are in euros) |
 | Contract | Contratto, Scadenza, Contract | the last year found: `2029`, `30/06/2029` |
 | Height | Altezza, Height | `188` or `1,88` |
 | Foot | Piede, Foot | Destro/Sinistro, Right/Left |

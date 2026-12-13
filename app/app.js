@@ -7,7 +7,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
-const money = (n) => (n == null || n === '' ? '–' : '£' + Math.round(n).toLocaleString('it-IT'));
+const money = (n) => (n == null || n === '' ? '–' : '€' + Math.round(n).toLocaleString('it-IT', { useGrouping: 'always' }));
 const fmtDate = (t) => new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' });
 const clean = (o) => JSON.parse(JSON.stringify(o));
 const sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
@@ -418,9 +418,9 @@ function careerForm(c) {
       ${select('c-win', 'Finestra di mercato', [['Mercato estivo', 'Mercato estivo'], ['Mercato invernale', 'Mercato invernale']], WINDOW_IT[d.window?.label] ?? d.window?.label)}
     </div>
     <div class="grid">
-      ${field('c-budget', 'Budget trasferimenti (£)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
-      ${isNew ? '' : field('c-left', 'Budget residuo (£)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
-      ${field('c-wages', 'Budget ingaggi a settimana (£)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
+      ${field('c-budget', 'Budget trasferimenti (€)', d.window?.budgetStart, 'type="number" min="0" inputmode="numeric" required')}
+      ${isNew ? '' : field('c-left', 'Budget residuo (€)', d.window?.budgetRemaining, 'type="number" inputmode="numeric"')}
+      ${field('c-wages', 'Budget ingaggi a settimana (€)', d.wageBudget, 'type="number" min="0" inputmode="numeric"')}
       ${field('c-slots', 'Slot preparatori', d.coachSlots, 'type="number" min="0" inputmode="numeric"')}
       ${isNew ? '' : field('c-foreign', 'Stranieri presi in questa finestra', d.window?.foreignersSigned ?? 0, 'type="number" min="0" inputmode="numeric"')}
       ${isNew ? '' : field('c-marquee', 'Colpi stagionali usati', d.season?.marqueeUsed ?? 0, 'type="number" min="0" inputmode="numeric"')}
@@ -517,8 +517,8 @@ function playerFields(p = {}, mode) {
       ${field('p-pot', 'Potenziale', p.potential, 'type="number" min="1" max="99" inputmode="numeric"')}
       ${field('p-h', 'Altezza (cm)', p.height, 'type="number" min="150" max="215" inputmode="numeric"')}
       ${select('p-foot', 'Piede', [['Destro', 'Destro'], ['Sinistro', 'Sinistro']], p.foot ?? 'Destro')}
-      ${field('p-wage', 'Ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}
-      ${field('p-value', 'Valore di mercato (£)', p.value, 'type="number" min="0" inputmode="numeric"')}
+      ${field('p-wage', 'Ingaggio a settimana (€)', p.wage, 'type="number" min="0" inputmode="numeric"')}
+      ${field('p-value', 'Valore di mercato (€)', p.value, 'type="number" min="0" inputmode="numeric"')}
       ${mode === 'signing' ? '' : field('p-until', 'Contratto fino al', p.contractUntil, 'type="number" min="2000" max="2100" inputmode="numeric"')}
     </div>
     <datalist id="nat-list">${NATIONS.map((n) => `<option value="${n}">`).join('')}</datalist>
@@ -575,7 +575,7 @@ function signingForm() {
     <fieldset><legend>Operazione</legend>
       <div class="grid">
         ${select('o-kind', 'Tipo', [['transfer', 'Acquisto'], ['free', 'Svincolato'], ['loanIn', 'Prestito in entrata'], ['promotion', "Promozione dall'Academy"]], 'transfer')}
-        ${field('o-fee', 'Costo del cartellino (£)', '', 'type="number" min="0" inputmode="numeric"')}
+        ${field('o-fee', 'Costo del cartellino (€)', '', 'type="number" min="0" inputmode="numeric"')}
         ${field('o-years', 'Anni di contratto', '', 'type="number" min="1" max="5" inputmode="numeric"')}
       </div>
       <label style="display:flex;gap:10px;align-items:center;color:var(--ink)"><input type="checkbox" id="o-marquee" style="width:22px;min-height:22px"> Colpo stagionale: ingaggio oltre il tetto, con l'ok esplicito del DS</label>
@@ -659,8 +659,8 @@ function decisionForm(p) {
       <div class="grid">
         ${select('d-kind', 'Tipo', [['renewal', 'Rinnovo'], ['sale', 'Cessione'], ['release', 'Svincolo'], ['loanOut', 'Prestito in uscita']], 'renewal')}
         <div data-for="renewal">${field('d-years', 'Anni di rinnovo', '', 'type="number" min="1" max="5" inputmode="numeric"')}</div>
-        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (£)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
-        <div data-for="sale">${field('d-fee', 'Incasso (£)', '', 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="renewal">${field('d-wage', 'Nuovo ingaggio a settimana (€)', p.wage, 'type="number" min="0" inputmode="numeric"')}</div>
+        <div data-for="sale">${field('d-fee', 'Incasso (€)', '', 'type="number" min="0" inputmode="numeric"')}</div>
         <div data-for="sale">${field('d-sellon', 'Percentuale sulla rivendita', '', 'type="number" min="0" max="50" inputmode="numeric"')}</div>
         <div data-for="sale loanOut">${field('d-club', 'Club di destinazione', '')}</div>
       </div>
@@ -742,7 +742,7 @@ Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Co
 Regole:
 - Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
 - Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
-- Ingaggio settimanale e Valore come numeri interi in sterline, senza simboli (es. 6500, 900000).
+- Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 6500, 900000).
 - Contratto: solo l'anno di scadenza (es. 2029). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
 - Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con il nome italiano (es. Velocità;Forza;Passaggio corto;Finalizzazione) e il valore numerico.
 - Se un dato non si legge, lascia la cella vuota: non inventarlo.`;

@@ -18,6 +18,7 @@
 
 const err = (rule, message, data) => ({ rule, severity: 'error', message, data });
 const warn = (rule, message, data) => ({ rule, severity: 'warning', message, data });
+const eur = (n) => '€' + Math.round(n).toLocaleString('it-IT', { useGrouping: 'always' });
 const result = (violations) => ({ ok: !violations.some((v) => v.severity === 'error'), violations });
 const merge = (...results) => result(results.flatMap((r) => r.violations));
 
@@ -71,15 +72,15 @@ export function createRules(rulebook) {
     if (top > 0 && wage > cap) {
       const used = state.season?.marqueeUsed ?? 0;
       if (!marquee) {
-        v.push(err('wage.cap', `L'ingaggio (${wage}) supera il doppio del più alto in rosa (tetto ${cap}). Serve l'ok esplicito del DS per un colpo stagionale.`, { wage, cap, top }));
+        v.push(err('wage.cap', `L'ingaggio (${eur(wage)}) supera il doppio del più alto in rosa (tetto ${eur(cap)}). Serve l'ok esplicito del DS per un colpo stagionale.`, { wage, cap, top }));
       } else if (used >= g.wageCap.marqueeOverridePerSeason) {
-        v.push(err('wage.marqueeUsed', `Il colpo stagionale è già stato usato: l'ingaggio (${wage}) non può superare il tetto di ${cap}.`, { wage, cap, used }));
+        v.push(err('wage.marqueeUsed', `Il colpo stagionale è già stato usato: l'ingaggio (${eur(wage)}) non può superare il tetto di ${eur(cap)}.`, { wage, cap, used }));
       }
     }
     if (state.wageBudget != null) {
       const bill = state.players.reduce((s, p) => s + (p.wage ?? 0), 0);
       if (bill + wage > state.wageBudget) {
-        v.push(err('wage.budget', `Con questo ingaggio il monte ingaggi (${bill + wage}) supera il budget (${state.wageBudget}).`, { bill, wage, budget: state.wageBudget }));
+        v.push(err('wage.budget', `Con questo ingaggio il monte ingaggi (${eur(bill + wage)}) supera il budget (${eur(state.wageBudget)}).`, { bill, wage, budget: state.wageBudget }));
       }
     }
     return result(v);
@@ -91,7 +92,7 @@ export function createRules(rulebook) {
     const left = state.window?.budgetRemaining;
     return result(
       left != null && fee > left
-        ? [err('budget.fee', `Il costo del cartellino (${fee}) supera il budget residuo (${left}).`, { fee, left })]
+        ? [err('budget.fee', `Il costo del cartellino (${eur(fee)}) supera il budget residuo (${eur(left)}).`, { fee, left })]
         : []
     );
   }

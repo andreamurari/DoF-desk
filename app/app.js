@@ -15,35 +15,52 @@ const sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
 const POSITIONS = ['POR', 'DC', 'TS', 'TD', 'ES', 'ED', 'CDC', 'CC', 'COC', 'AS', 'AD', 'ATT'];
 const POS_ORDER = Object.fromEntries(POSITIONS.map((p, i) => [p, i]));
 const EN_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'ES', RWB: 'ED', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
-const ATTRS = ['Accelerazione', 'Velocità', 'Resistenza', 'Forza', 'Salto', 'Agilità', 'Equilibrio', 'Reattività', 'Colpo di testa', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Cross', 'Dribbling', 'Controllo palla', 'Finalizzazione', 'Tiro da lontano', 'Potenza di tiro', 'Posizione offensiva', 'Intercettazioni', 'Marcatura', 'Contrasto in piedi', 'Contrasto in scivolata', 'Aggressività', 'Freddezza', 'Tuffo', 'Presa', 'Rinvio', 'Piazzamento', 'Riflessi'];
+// Attribute names as in FC 26 (Italian), in the game's order.
+const ATTRS = ['Accelerazione', 'Velocità scatto', 'Finalizzazione', 'Posizionamento in attacco', 'Potenza tiro', 'Tiri dalla distanza', 'Rigori', 'Tiri al volo', 'Visione', 'Cross', 'Precisione punizioni', 'Passaggio lungo', 'Passaggio corto', 'Effetto', 'Agilità', 'Equilibrio', 'Reattività', 'Freddezza', 'Controllo palla', 'Dribbling', 'Intercettazioni', 'Precisione di testa', 'Lettura difensiva', 'Contrasto in piedi', 'Scivolata', 'Elevazione', 'Resistenza', 'Forza', 'Aggressività', 'Tuffo', 'Presa', 'Rinvio', 'Riflessi', 'Piazzamento'];
+// Other names for the same attribute: the game's abbreviations, the names used by the first version of the app, English.
+const ATTR_ALIASES = {
+  vsc: 'Velocità scatto', acc: 'Accelerazione', fin: 'Finalizzazione', posa: 'Posizionamento in attacco', pott: 'Potenza tiro', tird: 'Tiri dalla distanza',
+  rig: 'Rigori', vol: 'Tiri al volo', vis: 'Visione', cro: 'Cross', pun: 'Precisione punizioni', pasl: 'Passaggio lungo', pasc: 'Passaggio corto',
+  eff: 'Effetto', agi: 'Agilità', equ: 'Equilibrio', rea: 'Reattività', fre: 'Freddezza', conp: 'Controllo palla', dri: 'Dribbling', int: 'Intercettazioni',
+  tes: 'Precisione di testa', let: 'Lettura difensiva', cond: 'Contrasto in piedi', sciv: 'Scivolata', ele: 'Elevazione', res: 'Resistenza', for: 'Forza',
+  agg: 'Aggressività', tuf: 'Tuffo', pri: 'Presa', rin: 'Rinvio', rif: 'Riflessi', pia: 'Piazzamento', 'por: piazzamento': 'Piazzamento',
+  velocita: 'Velocità scatto', salto: 'Elevazione', 'colpo di testa': 'Precisione di testa', 'tiro da lontano': 'Tiri dalla distanza',
+  'potenza di tiro': 'Potenza tiro', 'posizione offensiva': 'Posizionamento in attacco', marcatura: 'Lettura difensiva', 'contrasto in scivolata': 'Scivolata',
+  acceleration: 'Accelerazione', 'sprint speed': 'Velocità scatto', stamina: 'Resistenza', strength: 'Forza', jumping: 'Elevazione', agility: 'Agilità',
+  balance: 'Equilibrio', reactions: 'Reattività', 'heading accuracy': 'Precisione di testa', 'short passing': 'Passaggio corto', 'long passing': 'Passaggio lungo',
+  vision: 'Visione', crossing: 'Cross', 'ball control': 'Controllo palla', finishing: 'Finalizzazione', 'long shots': 'Tiri dalla distanza', 'shot power': 'Potenza tiro',
+  'att. position': 'Posizionamento in attacco', interceptions: 'Intercettazioni', 'def. awareness': 'Lettura difensiva', 'standing tackle': 'Contrasto in piedi',
+  'sliding tackle': 'Scivolata', aggression: 'Aggressività', composure: 'Freddezza', 'gk diving': 'Tuffo', 'gk handling': 'Presa', 'gk kicking': 'Rinvio',
+  'gk positioning': 'Piazzamento', 'gk reflexes': 'Riflessi', penalties: 'Rigori', volleys: 'Tiri al volo', 'fk accuracy': 'Precisione punizioni', curve: 'Effetto',
+};
+const attrName = (k) => ATTR_BY_KEY[norm(k)] ?? k;
 const ROLE_ATTRS = {
   POR: ['Riflessi', 'Tuffo', 'Presa', 'Piazzamento', 'Rinvio'],
-  DC: ['Velocità', 'Forza', 'Colpo di testa', 'Passaggio corto', 'Marcatura', 'Contrasto in piedi'],
-  TS: ['Resistenza', 'Velocità', 'Passaggio corto', 'Contrasto in piedi', 'Cross'],
-  TD: ['Accelerazione', 'Velocità', 'Resistenza', 'Dribbling', 'Cross'],
-  ES: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
-  ED: ['Resistenza', 'Velocità', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  DC: ['Velocità scatto', 'Forza', 'Precisione di testa', 'Passaggio corto', 'Lettura difensiva', 'Contrasto in piedi'],
+  TS: ['Resistenza', 'Velocità scatto', 'Passaggio corto', 'Contrasto in piedi', 'Cross'],
+  TD: ['Accelerazione', 'Velocità scatto', 'Resistenza', 'Dribbling', 'Cross'],
+  ES: ['Resistenza', 'Velocità scatto', 'Cross', 'Dribbling', 'Contrasto in piedi'],
+  ED: ['Resistenza', 'Velocità scatto', 'Cross', 'Dribbling', 'Contrasto in piedi'],
   CDC: ['Intercettazioni', 'Passaggio corto', 'Passaggio lungo', 'Visione', 'Contrasto in piedi'],
-  CC: ['Resistenza', 'Passaggio corto', 'Forza', 'Contrasto in piedi', 'Posizione offensiva'],
-  COC: ['Visione', 'Passaggio corto', 'Dribbling', 'Tiro da lontano', 'Controllo palla'],
-  AS: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
-  AD: ['Accelerazione', 'Velocità', 'Dribbling', 'Finalizzazione', 'Cross'],
-  ATT: ['Finalizzazione', 'Velocità', 'Accelerazione', 'Colpo di testa', 'Forza', 'Posizione offensiva'],
+  CC: ['Resistenza', 'Passaggio corto', 'Forza', 'Contrasto in piedi', 'Posizionamento in attacco'],
+  COC: ['Visione', 'Passaggio corto', 'Dribbling', 'Tiri dalla distanza', 'Controllo palla'],
+  AS: ['Accelerazione', 'Velocità scatto', 'Dribbling', 'Finalizzazione', 'Cross'],
+  AD: ['Accelerazione', 'Velocità scatto', 'Dribbling', 'Finalizzazione', 'Cross'],
+  ATT: ['Finalizzazione', 'Velocità scatto', 'Accelerazione', 'Precisione di testa', 'Forza', 'Posizionamento in attacco'],
 };
 const REASONS = [['fit', 'Fit col ruolo'], ['price', 'Prezzo'], ['wage', 'Ingaggio'], ['age', 'Età'], ['potential', 'Potenziale'], ['resale', 'Rivendita'], ['offer', 'Offerta'], ['contract', 'Contratto'], ['other', 'Altro']];
 const KIND = { transfer: 'Acquisto', free: 'Svincolato', loanIn: 'Prestito in entrata', promotion: "Promozione dall'Academy", renewal: 'Rinnovo', sale: 'Cessione', release: 'Svincolo', loanOut: 'Prestito in uscita', return: 'Rientro dal prestito' };
 // Data saved during the short English version of the app (12/12/2026) is converted on read.
 const EN_TO_IT_POS = { GK: 'POR', CB: 'DC', LB: 'TS', RB: 'TD', LWB: 'TS', RWB: 'TD', CDM: 'CDC', CM: 'CC', CAM: 'COC', LM: 'ES', RM: 'ED', LW: 'AS', RW: 'AD', ST: 'ATT', CF: 'ATT' };
-const EN_ATTR = { 'Acceleration': 'Accelerazione', 'Sprint Speed': 'Velocità', 'Stamina': 'Resistenza', 'Strength': 'Forza', 'Jumping': 'Salto', 'Agility': 'Agilità', 'Balance': 'Equilibrio', 'Reactions': 'Reattività', 'Heading Accuracy': 'Colpo di testa', 'Short Passing': 'Passaggio corto', 'Long Passing': 'Passaggio lungo', 'Vision': 'Visione', 'Crossing': 'Cross', 'Ball Control': 'Controllo palla', 'Finishing': 'Finalizzazione', 'Long Shots': 'Tiro da lontano', 'Shot Power': 'Potenza di tiro', 'Att. Position': 'Posizione offensiva', 'Interceptions': 'Intercettazioni', 'Def. Awareness': 'Marcatura', 'Standing Tackle': 'Contrasto in piedi', 'Sliding Tackle': 'Contrasto in scivolata', 'Aggression': 'Aggressività', 'Composure': 'Freddezza', 'GK Diving': 'Tuffo', 'GK Handling': 'Presa', 'GK Kicking': 'Rinvio', 'GK Positioning': 'Piazzamento', 'GK Reflexes': 'Riflessi' };
 const WINDOW_IT = { 'Summer window': 'Mercato estivo', 'January window': 'Mercato invernale' };
 const itPos = (x) => { const u = String(x ?? '').trim().toUpperCase(); return EN_TO_IT_POS[u] ?? u; };
 function normalizePlayer(p) {
   const o = { ...p };
   if (o.position) o.position = itPos(o.position);
-  if (o.altPositions) o.altPositions = String(o.altPositions).split(/[,/ ]+/).filter(Boolean).map(itPos).join(', ');
+  if (o.altPositions) o.altPositions = String(o.altPositions).split(/[,/ ·]+/).filter(Boolean).map(itPos).join(', ');
   if (o.foot === 'Right') o.foot = 'Destro';
   if (o.foot === 'Left') o.foot = 'Sinistro';
-  if (o.attributes) o.attributes = Object.fromEntries(Object.entries(o.attributes).map(([k, v]) => [EN_ATTR[k] ?? k, v]));
+  if (o.attributes) o.attributes = Object.fromEntries(Object.entries(o.attributes).map(([k, v]) => [attrName(k), v]));
   return o;
 }
 const NATIONS = ['ENG', 'SCO', 'WAL', 'NIR', 'IRL', 'NED', 'BEL', 'DEN', 'NOR', 'SWE', 'FIN', 'ISL', 'FRA', 'GER', 'ESP', 'ITA', 'POR', 'AUT', 'SUI', 'USA', 'CAN', 'AUS', 'JAM', 'NGA', 'GHA'];
@@ -728,23 +745,23 @@ async function saveDecision(p) {
 const norm = (s) => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const HEADERS = {
   name: ['nome', 'giocatore', 'name', 'player'], position: ['ruolo', 'pos', 'posizione', 'position'],
-  altPositions: ['ruoli alternativi', 'altri ruoli', 'alt', 'alternative positions'], age: ['eta', 'age'],
+  altPositions: ['ruoli alternativi', 'altri ruoli', 'ruoli', 'alt', 'alternative positions'], age: ['eta', 'age'],
   ovr: ['ovr', 'overall', 'val'], potential: ['pot', 'potenziale', 'potential'],
-  nationality: ['naz', 'nazionalita', 'nation', 'nationality'], wage: ['ingaggio', 'stipendio', 'wage'],
-  value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'],
-  height: ['altezza', 'height'], foot: ['piede', 'foot'],
+  nationality: ['naz', 'nazionalita', 'nation', 'nationality'], wage: ['ingaggio', 'stipendio', 'stip.', 'stip', 'wage'],
+  value: ['valore', 'valore di mercato', 'value', 'market value'], contractUntil: ['contratto', 'scadenza', 'contract'], contractLeft: ['durata', 'durata contratto', 'durata residua'],
+  height: ['altezza', 'alt.', 'height'], foot: ['piede', 'foot'],
 };
-const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(EN_ATTR).map(([en, it]) => [norm(en), it])), ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])) };
+const ATTR_BY_KEY = { ...Object.fromEntries(Object.entries(ATTR_ALIASES).map(([k, a]) => [norm(k), a])), ...Object.fromEntries(ATTRS.map((a) => [norm(a), a])) };
 const DEFAULT_COLS = ['name', 'position', 'age', 'ovr', 'potential', 'nationality', 'wage', 'contractUntil', 'height', 'foot'];
-const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede;Velocità;Forza;Passaggio corto;Finalizzazione\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2029;188;Destro;68;74;71;40';
+const CSV_TEMPLATE = 'Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede;VSc;For;PasC;Fin\nMario Rossi;DC;CDC;27;67;70;ENG;6500;900000;2a 11m;188;Destro;68;74;71;40';
 const GPT_PROMPT = `Dalle immagini che ti mando (schermate della rosa o dei giocatori di EA SPORTS FC 26) estrai i dati di ogni giocatore e restituiscimi SOLO un CSV, senza altro testo, con separatore punto e virgola e questa intestazione esatta:
-Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Contratto;Altezza;Piede
+Nome;Ruolo;Ruoli alternativi;Età;OVR;Potenziale;Nazionalità;Ingaggio;Valore;Durata;Altezza;Piede
 Regole:
 - Ruolo con le sigle italiane: POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT (oppure le sigle inglesi GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LW, RW, ST).
 - Nazionalità come codice a tre lettere: ENG, SCO, WAL, NIR, IRL, NED, FRA…
 - Ingaggio settimanale e Valore come numeri interi in euro, senza simboli (es. 6500, 900000).
-- Contratto: solo l'anno di scadenza (es. 2029). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
-- Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con il nome italiano (es. Velocità;Forza;Passaggio corto;Finalizzazione) e il valore numerico.
+- Durata: la durata residua del contratto come la mostra il gioco (es. 1a 11m). Altezza in centimetri (es. 188). Piede: Destro o Sinistro.
+- Se nelle schermate ci sono gli attributi, aggiungi una colonna per ciascuno con l'abbreviazione del gioco (es. VSc;Acc;PasC;Fin;Tes;Let) e il valore numerico.
 - Se un dato non si legge, lascia la cella vuota: non inventarlo.`;
 
 function splitCSV(text) {
@@ -780,6 +797,16 @@ function parseMoney(s) {
   return Number.isNaN(n) ? null : Math.round(n * mult);
 }
 const parseInt10 = (s) => { const m = String(s ?? '').match(/\d+/); return m ? Number(m[0]) : null; };
+// Remaining contract as the game shows it ("1a 11m"): contracts end in June, so from the season's start year
+// the end year is start + years, plus one if there are months left (works for both windows).
+function parseLeft(s) {
+  const t = String(s ?? '').toLowerCase();
+  const y = t.match(/(\d+)\s*a/);
+  const m = t.match(/(\d+)\s*m/);
+  if (!y && !m) return null;
+  const start = S.career?.season?.year ?? new Date().getFullYear();
+  return start + Number(y?.[1] ?? 0) + (Number(m?.[1] ?? 0) > 0 ? 1 : 0);
+}
 const parseYear = (s) => { const m = String(s ?? '').match(/(19|20)\d{2}/g); return m ? Number(m[m.length - 1]) : null; };
 function parseHeight(s) {
   const h = parseFloat(String(s ?? '').replace(',', '.').replace(/[^\d.]/g, ''));
@@ -809,10 +836,10 @@ function parseTable(text) {
     // Only the fields the file actually has: an update must never blank a value the file leaves out.
     return dropEmpty({
       name: o.name ?? '', position: o.position ? parsePos(o.position) : undefined,
-      altPositions: o.altPositions ? String(o.altPositions).split(/[,/ ]+/).map(parsePos).filter(Boolean).join(', ') : undefined,
+      altPositions: o.altPositions ? String(o.altPositions).split(/[,/ ·]+/).map(parsePos).filter((x) => x && x !== parsePos(o.position)).join(', ') || undefined : undefined,
       age: parseInt10(o.age), ovr: parseInt10(o.ovr), potential: parseInt10(o.potential),
       nationality: o.nationality ? String(o.nationality).trim().toUpperCase() : undefined,
-      wage: parseMoney(o.wage), value: parseMoney(o.value), contractUntil: parseYear(o.contractUntil),
+      wage: parseMoney(o.wage), value: parseMoney(o.value), contractUntil: parseYear(o.contractUntil) ?? parseLeft(o.contractLeft),
       height: parseHeight(o.height), foot: o.foot ? (/^(sin|left|s$|l$)/i.test(o.foot) ? 'Sinistro' : 'Destro') : undefined,
       attributes,
     });

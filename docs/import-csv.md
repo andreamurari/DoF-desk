@@ -11,14 +11,15 @@ With a header row the column order is free and the names are matched case- and a
 | Name (required) | Nome, Giocatore, Name, Player | any text; quote it if it contains the separator (`"Rossi, Mario"`) |
 | Age (required) | Età, Eta, Age | number |
 | Position | Ruolo, Pos, Posizione, Position | Italian (POR, DC, TS, TD, ES, ED, CDC, CC, COC, AS, AD, ATT) or English (GK, CB, LB, RB, LWB, RWB, CDM, CM, CAM, LM, RM, LW, RW, ST, CF) |
-| Alternative positions | Ruoli alternativi, Altri ruoli, Alt | list separated by commas, slashes or spaces |
+| Alternative positions | Ruoli alternativi, Altri ruoli, Ruoli, Alt | list separated by commas, slashes, spaces or `·` (`TS·TD·ES`); the main position is dropped from it |
 | OVR, Potential | OVR, Overall / Pot, Potenziale, Potential | number |
 | Nationality | Naz, Nazionalità, Nation, Nationality | three-letter code (ENG, SCO, WAL, NIR, IRL count as home nations) |
-| Weekly wage, Market value | Ingaggio, Stipendio, Wage / Valore, Valore di mercato, Value | `6500`, `€6.500`, `5k`, `€1,2M` (amounts are in euros) |
+| Weekly wage, Market value | Ingaggio, Stipendio, Stip., Wage / Valore, Valore di mercato, Value | `6500`, `€6.500`, `5k`, `€1,2M` (amounts are in euros) |
 | Contract | Contratto, Scadenza, Contract | the last year found: `2029`, `30/06/2029` |
-| Height | Altezza, Height | `188` or `1,88` |
+| Remaining contract | Durata, Durata contratto | as the game shows it, `1a 11m`: converted to the end year from the career's season start year (contracts end in June, so with the season starting in 2027, `1a 11m` → 2029) |
+| Height | Altezza, Alt., Height | `188` or `1,88` |
 | Foot | Piede, Foot | Destro/Sinistro, Right/Left |
-| Attributes | the attribute's Italian name, e.g. Velocità, Passaggio corto, Finalizzazione | number; saved as the player's key attributes |
+| Attributes | the FC 26 Italian name (Velocità scatto, Passaggio corto, Lettura difensiva…) or the game's abbreviation (VSc, Acc, PasC, Let, Tuf, Rif…); English names work too | number; saved in the player card |
 
 Separator: semicolon, comma or tab (detected from the first row). Files saved by Excel (with BOM) work.
 

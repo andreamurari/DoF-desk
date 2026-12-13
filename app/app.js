@@ -9,6 +9,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const num = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
 const money = (n) => (n == null || n === '' ? '–' : '€' + Math.round(n).toLocaleString('it-IT', { useGrouping: 'always' }));
+const fmtTime = (t) => new Date(t).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const fmtDate = (t) => new Date(t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: '2-digit' });
 const clean = (o) => JSON.parse(JSON.stringify(o));
 const sum = (a) => a.reduce((s, x) => s + (x ?? 0), 0);
@@ -1651,8 +1652,8 @@ function renderNotes() {
   if (!box) return;
   const open = openNotes();
   const closed = S.notes.filter((n) => n.status === 'closed').slice(0, 5);
-  $('#dof-notes-sum').textContent = `Taccuino del DS (${open.length ? `${open.length} ${open.length === 1 ? 'nota aperta' : 'note aperte'}` : 'vuoto'})`;
-  box.innerHTML = `<p class="note" style="margin:6px 0">Lo scrive il DS da solo: piani, promesse e giocatori da riprendere alla prossima finestra. Lo rilegge a ogni messaggio.</p>
+  $('#dof-notes-count').textContent = open.length ? `${open.length} ${open.length === 1 ? 'nota aperta' : 'note aperte'}` : 'vuoto';
+  box.innerHTML = `<p class="note" style="margin:12px 0 6px">Lo scrive il DS da solo: piani, promesse e giocatori da riprendere alla prossima finestra. Lo rilegge a ogni messaggio.</p>
     ${open.length ? `<ul class="log">${open.map((n) => `<li><time>#${n.n}</time><div><b>${esc(n.text)}</b><p>${esc(NOTE_KINDS[n.kind] ?? n.kind)} · da riprendere: ${esc(NOTE_WHEN[n.when] ?? n.when)} · ${fmtDate(n.at)}</p>
       <button type="button" class="quiet" data-act="note-close" data-id="${esc(n.id)}" style="padding:2px 10px;min-height:0"${dis()}>Chiudi</button></div></li>`).join('')}</ul>` : '<p class="note" style="margin:0">Nessuna nota aperta.</p>'}
     ${closed.length ? `<p class="note" style="margin:8px 0 2px">Chiuse di recente</p><ul class="log">${closed.map((n) => `<li style="opacity:.6"><time>#${n.n}</time><div><b style="text-decoration:line-through">${esc(n.text)}</b><p>${esc(n.outcome ?? '')}</p></div></li>`).join('')}</ul>` : ''}`;
@@ -1836,16 +1837,24 @@ function dofSkeleton() {
     </div>
     <p class="note" id="dof-note"></p>
     <div class="props" id="dof-props"></div>
-    <details id="dof-notes-box"><summary id="dof-notes-sum">Taccuino del DS</summary><div id="dof-notes"></div></details>
-    <details id="dof-chat-box"><summary id="dof-chat-sum">Chat con il DS</summary>
-    <div class="chat" id="dof-msgs" aria-live="polite"></div>
-    <form id="dof-form" class="dof-form">
-      <label for="dof-text">Scrivi al DS<textarea id="dof-text" rows="3" placeholder="Es. rinnoviamo Griffiths per 3 anni a 3.500 · ho trovato un DC: 24 anni, 68 OVR, 186 cm, €600k, €2.000 a settimana"></textarea></label>
-      <div class="row" style="justify-content:space-between">
-        <span class="note">Le decisioni che prendete col DS arrivano come proposte da confermare.</span>
-        <div class="row"><button type="button" id="dof-stop" data-act="dof-stop" hidden>Interrompi</button><button type="submit" class="main" id="dof-send">Invia</button></div>
+    <details class="fold" id="dof-chat-box">
+      <summary><span class="fold-title">Chat con il DS</span><span class="fold-live" id="dof-chat-live" hidden>sta scrivendo</span><span class="fold-count" id="dof-chat-count"></span></summary>
+      <div class="fold-body">
+        <div class="chat" id="dof-msgs" aria-live="polite"></div>
+        <form id="dof-form" class="dof-form">
+          <label for="dof-text" class="sr">Scrivi al DS</label>
+          <div class="composer">
+            <textarea id="dof-text" rows="2" placeholder="Scrivi al DS… es. rinnoviamo Griffiths per 3 anni a 3.500"></textarea>
+            <button type="button" id="dof-stop" data-act="dof-stop" hidden>Interrompi</button>
+            <button type="submit" class="main" id="dof-send">Invia</button>
+          </div>
+          <p class="note">Invio per mandare, Maiusc+Invio per andare a capo. Le decisioni prese col DS arrivano come proposte da confermare.</p>
+        </form>
       </div>
-    </form>
+    </details>
+    <details class="fold" id="dof-notes-box">
+      <summary><span class="fold-title">Taccuino del DS</span><span class="fold-count" id="dof-notes-count"></span></summary>
+      <div class="fold-body" id="dof-notes"></div>
     </details>`;
 }
 
@@ -1867,11 +1876,11 @@ const dofText = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 
 function msgsHTML() {
   const list = S.chat.map((m) => (m.role === 'assistant'
-    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.identikits?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Identikit</span>: ${m.identikits.map(esc).join(', ')}. Lo trovate in Mercato: cercate i profili in FC e importateli.</p>` : ''}${m.registered?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Registrato</span>: ${m.registered.map((x) => `${esc(x.name)} (${esc(KIND[x.kind] ?? x.kind)})`).join(', ')}. Si annulla da Decisioni.</p>` : ''}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
-    : `<div class="msg user"><small>${esc(nameOf(m.by))}</small>${esc(m.text)}</div>`));
+    ? `<div class="msg ds"><small>DS${m.at ? ` · ${fmtTime(m.at)}` : ''}</small>${dofText(m.text)}${m.identikits?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Identikit</span>: ${m.identikits.map(esc).join(', ')}. Lo trovate in Mercato: cercate i profili in FC e importateli.</p>` : ''}${m.registered?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Registrato</span>: ${m.registered.map((x) => `${esc(x.name)} (${esc(KIND[x.kind] ?? x.kind)})`).join(', ')}. Si annulla da Decisioni.</p>` : ''}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
+    : `<div class="msg user"><small>${esc(nameOf(m.by))}${m.at ? ` · ${fmtTime(m.at)}` : ''}</small>${esc(m.text)}</div>`));
   if (S.dof.pendingText) list.push(`<div class="msg user"><small>tu</small>${esc(S.dof.pendingText)}</div>`);
   if (S.dof.busy) list.push(`<div class="msg ds"><small>DS</small>${S.dof.streaming ? dofText(S.dof.streaming) : '<span class="note">Sta pensando…</span>'}</div>`);
-  return list.join('') || '<p class="note" style="margin:0">Chiedi al DS un\'analisi della rosa, proponigli un giocatore o digli cosa fare: le decisioni prese diventano proposte da confermare qui sopra.</p>';
+  return list.join('') || '<p class="note chat-empty">Chiedi al DS un\'analisi della rosa, proponigli un giocatore o digli cosa fare: le decisioni prese diventano proposte da confermare qui sopra.</p>';
 }
 
 function proposalVerdict(pr) {
@@ -1951,7 +1960,8 @@ function renderDof() {
   renderNotes();
   renderChat();
   const n = S.chat.length;
-  $('#dof-chat-sum').textContent = `Chat con il DS (${n ? `${n} ${n === 1 ? 'messaggio' : 'messaggi'}` : 'vuota'})${S.dof.busy ? ' · sta scrivendo…' : ''}`;
+  $('#dof-chat-count').textContent = n ? `${n} ${n === 1 ? 'messaggio' : 'messaggi'}` : 'nessun messaggio';
+  $('#dof-chat-live').hidden = !S.dof.busy;
   $('#dof-send').disabled = S.dof.busy || !S.sample || readOnly();
   $('#dof-stop').hidden = !S.dof.busy;
   for (const b of $$('[data-act=dof-quick]')) b.disabled = S.dof.busy || !S.sample || readOnly();

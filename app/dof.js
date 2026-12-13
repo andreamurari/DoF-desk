@@ -234,7 +234,11 @@ IDENTITÀ TATTICA
 ${career.identity || DEFAULT_IDENTITY}
 
 MERCATO
-- Come funziona: per un ruolo l'allenatore ti passa 4-5 profili (in chat, oppure già importati tra i candidati). Tu li metti in ordine di preferenza con classifica_candidati: una sola chiamata per la ricerca, con tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi.
+- Come funziona, in quattro passi.
+  1. Identikit. Quando serve un giocatore per un ruolo (te lo chiedono, o lo concordate nell'analisi della finestra), lo definisci tu con definisci_identikit, prima che cerchino: un ruolo per chiamata. Requisiti che si filtrano in FC (ruoli, età, OVR, altezza, piede), gli attributi indispensabili (parti dalle soglie e dai pesi del ruolo e da quello che manca ai titolari, con i numeri), i PlayStyles graditi, un tetto di spesa che il budget regge, dove cercare (campionati, svincolati, prestiti, quota stranieri). Realistici per la categoria e il budget: un identikit troppo stretto non trova nessuno. In chat spiegalo in poche righe: lo cercano loro in FC.
+  2. Profili. Con l'identikit cercano in FC e ti portano 4-5 profili, di solito importati tra i candidati: li trovi sotto la ricerca, con quello che esce dall'identikit.
+  3. Classifica. Li metti in ordine con classifica_candidati, con lo stesso nome della ricerca: una sola chiamata, tutti i profili dal preferito all'ultimo, ognuno con il perché (cita fit, attributi, altezza, età, costo e, se esce dall'identikit, dove e quanto conta). Se un profilo è già tra i candidati basta il nome; se arriva dalla chat passa tutti i dati che hai, attributi compresi. Se nessuno va bene, dillo e correggi l'identikit.
+  4. Esito: vedi sotto.
 - Il fit (0-99) lo calcola il codice: media pesata degli attributi chiave del ruolo nel nostro modulo, meno penalità per gli attributi indispensabili sotto soglia, per l'altezza fuori range, per il ruolo non naturale e, sulle fasce, per il piede opposto. Lo trovi accanto a ogni candidato e, per la rosa, in FORMAZIONE MIGLIORE PER FIT e ALTERNATIVE PER RUOLO. Quando citi un fit scrivi sempre "fit 69", mai il numero da solo, e per la rosa parti dalla formazione: lì ogni giocatore occupa un solo ruolo. Il fit è un punto di partenza: se un dato che il codice non pesa (PlayStyles, piede, potenziale, età) cambia il giudizio, dillo. Un candidato serve se migliora il ruolo o la profondità. Priorità di scelta: fit tattico, poi fisico e altezza, poi OVR, poi età e potenziale, poi costo.
 - PlayStyles: li trovi accanto ai giocatori e ai profili (un PlayStyle+ finisce con +). Il fit del codice non li conta: valutali tu rispetto al ruolo e all'identità tattica (per esempio, per la torre contano quelli aerei e di forza, per i braccetti quelli di velocità e anticipo) e citali nel perché quando spostano la classifica. Un PlayStyle+ utile al ruolo vale qualche punto di fit; uno che non serve al ruolo non vale nulla.
 - Se ha senso, dai a un profilo un tetto (cartellino e ingaggio oltre i quali si passa al successivo). Segna "sconsigliato" chi non prenderesti comunque: resta in fondo. Il codice controlla ogni profilo non sconsigliato sulle regole fisse e sul budget, al prezzo richiesto o al tetto: se uno non si può comprare, la classifica torna indietro con il motivo.
@@ -275,7 +279,7 @@ function playerLine(R, p) {
 }
 
 /** The club as it is now: budget, squad with attributes and rationales, warnings, recent decisions. */
-export function clubContext({ R, career, players, events = [], reports = [], candidates = [], seasons = [], notes = [] }) {
+export function clubContext({ R, career, players, events = [], reports = [], candidates = [], seasons = [], notes = [], searches = [] }) {
   const g = R.rulebook.general;
   const divId = R.rulebook.divisions[career.division] ? career.division : 'league-one';
   const act = players.filter((p) => (p.status ?? 'active') === 'active');
@@ -305,7 +309,7 @@ ${act.map((p) => `- ${playerLine(R, p)}`).join('\n') || '- vuota'}
 ${away.length ? `\nIN PRESTITO AD ALTRI CLUB\n${away.map((p) => `- ${playerLine(R, p)}${p.exit?.club ? ` · al ${p.exit.club}` : ''}`).join('\n')}\n` : ''}
 ${rolesContext(players)}
 
-${candidatesContext({ R, career, players, candidates })}
+${candidatesContext({ R, career, players, candidates, searches })}
 
 ${standingsContext({ R, career, reports })}
 
@@ -318,11 +322,11 @@ ${events.filter((e) => !e.undone).slice(0, 15).map((e) => `- ${new Date(e.at).to
 }
 
 /** The whole request for one turn: instructions, the club now, the conversation so far, the new message. */
-export function buildPrompt({ R, career, players, events, reports, candidates, seasons, notes, history, message }) {
+export function buildPrompt({ R, career, players, events, reports, candidates, seasons, notes, searches, history, message }) {
   const convo = history.map((m) => `${m.role === 'assistant' ? 'DS' : m.author || 'Allenatore'}: ${m.text}`).join('\n\n');
   return `${systemPrompt({ R, career })}
 
-${clubContext({ R, career, players, events, reports, candidates, seasons, notes })}
+${clubContext({ R, career, players, events, reports, candidates, seasons, notes, searches })}
 
 CONVERSAZIONE FINORA
 ${convo || '(inizio della conversazione)'}
@@ -537,17 +541,39 @@ function candidateLine(R, c, players) {
   ].filter(Boolean).join(' · ');
 }
 
-function candidatesContext({ R, players, candidates }) {
+/** The open identikit search a loose profile belongs to: the one for its role, if there is exactly one. */
+export function identikitFor(c, searches = []) {
+  const slot = c.slot ?? candidateSlotId(c);
+  const open = searches.filter((s) => s.status === 'open' && s.identikit && s.slot === slot);
+  return open.length === 1 ? open[0] : null;
+}
+const candidateSlotId = (c) => candidateSlot(c).id;
+
+function candidatesContext({ R, players, candidates, searches = [] }) {
   const open = candidates.filter((c) => c.status === 'watch');
-  if (!open.length) return 'CANDIDATI DI MERCATO\nNessuno al momento.';
-  const searches = new Map();
+  const kits = searches.filter((s) => s.status === 'open' && s.identikit);
+  if (!open.length && !kits.length) return 'RICERCHE E CANDIDATI DI MERCATO\nNessuna ricerca aperta e nessun candidato.';
+  const bySearch = new Map();
   for (const c of open.filter((x) => x.search?.id)) {
-    if (!searches.has(c.search.id)) searches.set(c.search.id, { label: c.search.label, list: [] });
-    searches.get(c.search.id).list.push(c);
+    if (!bySearch.has(c.search.id)) bySearch.set(c.search.id, { label: c.search.label, list: [] });
+    bySearch.get(c.search.id).list.push(c);
   }
   const loose = open.filter((c) => !c.search?.id);
-  return `CANDIDATI DI MERCATO
-${[...searches.values()].map((g) => `Ricerca "${g.label}" (in ordine di preferenza):\n${g.list.sort((a, b) => a.search.rank - b.search.rank).map((c) => `- ${candidateLine(R, c, players)}`).join('\n')}`).join('\n')}${loose.length ? `${searches.size ? '\n' : ''}Da ordinare:\n${loose.map((c) => `- ${candidateLine(R, c, players)}`).join('\n')}` : ''}`;
+  const kitOf = (c) => searches.find((s) => s.id === c.search?.id)?.identikit ?? identikitFor(c, searches)?.identikit;
+  const line = (c) => { const k = kitOf(c); const miss = k ? identikitMisses(c, k) : []; return `- ${candidateLine(R, c, players)}${k ? ` · identikit: ${miss.length ? `fuori per ${miss.join(', ')}` : 'rispettato'}` : ''}`; };
+  const blocks = [];
+  for (const s of kits) {
+    const ranked = bySearch.get(s.id)?.list ?? [];
+    const arrived = loose.filter((c) => identikitFor(c, searches)?.id === s.id);
+    blocks.push(`Ricerca "${s.label}" per ${s.slot}: identikit (${s.identikit.why})\n  ${identikitLines(s.identikit).join('\n  ')}\n${ranked.length
+      ? `In ordine di preferenza:\n${ranked.sort((a, b) => a.search.rank - b.search.rank).map(line).join('\n')}`
+      : arrived.length ? `Profili arrivati, da ordinare:\n${arrived.map(line).join('\n')}` : 'Profili: non ancora arrivati (gli utenti li cercano in FC con questo identikit).'}`);
+    bySearch.delete(s.id);
+  }
+  for (const g of bySearch.values()) blocks.push(`Ricerca "${g.label}" (in ordine di preferenza):\n${g.list.sort((a, b) => a.search.rank - b.search.rank).map(line).join('\n')}`);
+  const rest = loose.filter((c) => !identikitFor(c, searches));
+  if (rest.length) blocks.push(`Da ordinare:\n${rest.map(line).join('\n')}`);
+  return `RICERCHE E CANDIDATI DI MERCATO\n${blocks.join('\n')}`;
 }
 
 const dec = (n, d) => n.toFixed(d).replace('.', ',');
@@ -715,6 +741,111 @@ export function readCandidate(input) {
  * the model. existing: the open candidate with that name, if any; data: the profile fields from the input, merged over
  * it. Checking the rules is up to the caller, who knows the club.
  */
+// ---------- identikit: the profile the group searches for in FC before bringing 4-5 names ----------
+
+export const IDENTIKIT_TOOL = {
+  name: 'definisci_identikit',
+  description: "Apre una ricerca di mercato con l'identikit del giocatore che serve: i requisiti con cui gli utenti cercano in FC i 4-5 profili da mandarti. Il codice controlla che il tetto di spesa rispetti budget e regole; se no risponde con i problemi. Cifre in euro senza simboli, ingaggi settimanali.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ricerca: { type: 'string', description: 'Nome breve della ricerca, es. "Torre per l\'attacco". Lo stesso nome va poi in classifica_candidati.' },
+      ruolo_obiettivo: { type: 'string', enum: ROLE_SLOTS.map((x) => x.id), description: 'Il ruolo del nostro modulo da coprire' },
+      perche: { type: 'string', description: 'Che cosa manca alla rosa per questo ruolo, con i numeri (fit dei titolari, età, contratti)' },
+      ruoli_fc: { type: 'string', description: 'Ruoli da filtrare nella ricerca di FC, es. "DC" o "CDC, CC"' },
+      eta_min: { type: 'integer' }, eta_max: { type: 'integer' },
+      ovr_min: { type: 'integer' }, potenziale_min: { type: 'integer' },
+      altezza_min: { type: 'integer', description: 'cm' }, altezza_max: { type: 'integer', description: 'cm' },
+      piede: { type: 'string', enum: ['Destro', 'Sinistro', 'Indifferente'] },
+      attributi_minimi: {
+        type: 'array', maxItems: 6, description: 'Gli attributi indispensabili, dal più importante: abbreviazione (es. PasC) o nome',
+        items: { type: 'object', properties: { attributo: { type: 'string' }, minimo: { type: 'integer' } }, required: ['attributo', 'minimo'] },
+      },
+      playstyles: { type: 'array', items: { type: 'string' }, description: 'PlayStyles che aiutano nel ruolo (graditi, non obbligatori)' },
+      cartellino_max: { type: 'number' }, ingaggio_max: { type: 'number', description: 'settimanale' }, anni: { type: 'integer', description: 'Anni di contratto da offrire' },
+      note: { type: 'string', description: 'Dove cercare (campionati, svincolati, prestiti), quota stranieri, altro' },
+    },
+    required: ['ricerca', 'ruolo_obiettivo', 'perche'],
+  },
+};
+
+const ATTR_BY_ANY = Object.fromEntries(Object.entries(ATTR_ABBR).flatMap(([name, abbr]) => [[norm(name), name], [norm(abbr), name]]));
+const intOrNull = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.round(Number(v)));
+
+/** The tool input as an identikit, or { error } for the model. */
+export function readIdentikit(input) {
+  const label = String(input?.ricerca ?? '').trim();
+  const slot = input?.ruolo_obiettivo;
+  if (!label) return { error: 'Manca il nome della ricerca.' };
+  if (!SLOT_BY_ID[slot]) return { error: `Ruolo obiettivo sconosciuto: ${slot}. Usa uno di: ${ROLE_SLOTS.map((x) => x.id).join(', ')}.` };
+  const why = String(input.perche ?? '').trim();
+  if (!why) return { error: 'Scrivi il perché: che cosa manca alla rosa per questo ruolo.' };
+  const attrs = [];
+  const unknown = [];
+  for (const a of input.attributi_minimi ?? []) {
+    const name = ATTR_BY_ANY[norm(a?.attributo)];
+    const min = intOrNull(a?.minimo);
+    if (!name) unknown.push(String(a?.attributo ?? ''));
+    else if (min != null) attrs.push({ attr: name, min });
+  }
+  if (unknown.length) return { error: `Attributi sconosciuti: ${unknown.join(', ')}. Usa le abbreviazioni (${Object.values(ATTR_ABBR).join(', ')}) o i nomi.` };
+  const range = (a, b) => (intOrNull(a) == null && intOrNull(b) == null ? undefined : [intOrNull(a), intOrNull(b)]);
+  const foot = ['Destro', 'Sinistro'].includes(input.piede) ? input.piede : undefined;
+  const cap = { fee: intOrNull(input.cartellino_max), wage: intOrNull(input.ingaggio_max), years: intOrNull(input.anni) };
+  return {
+    label, slot,
+    identikit: dropUndef({
+      why, fcRoles: String(input.ruoli_fc ?? '').trim() || undefined,
+      age: range(input.eta_min, input.eta_max), ovrMin: intOrNull(input.ovr_min) ?? undefined, potMin: intOrNull(input.potenziale_min) ?? undefined,
+      height: range(input.altezza_min, input.altezza_max), foot,
+      attrs: attrs.length ? attrs : undefined,
+      playStyles: (input.playstyles ?? []).map((x) => String(x).trim()).filter(Boolean),
+      cap: Object.values(cap).some((v) => v != null) ? dropUndef(cap) : undefined,
+      notes: String(input.note ?? '').trim() || undefined,
+    }),
+  };
+}
+
+function dropUndef(o) {
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && !v.length)));
+}
+
+/** Where a profile falls outside the identikit, in words: [] when it fits (unknown data does not count against it). */
+export function identikitMisses(c, k = {}) {
+  const m = [];
+  const a = c.attributes ?? {};
+  const [aMin, aMax] = k.age ?? [];
+  if (aMin != null && c.age != null && c.age < aMin) m.push(`età ${c.age} sotto ${aMin}`);
+  if (aMax != null && c.age != null && c.age > aMax) m.push(`età ${c.age} sopra ${aMax}`);
+  if (k.ovrMin != null && c.ovr != null && c.ovr < k.ovrMin) m.push(`OVR ${c.ovr} sotto ${k.ovrMin}`);
+  if (k.potMin != null && c.potential != null && c.potential < k.potMin) m.push(`potenziale ${c.potential} sotto ${k.potMin}`);
+  const [hMin, hMax] = k.height ?? [];
+  if (hMin != null && c.height != null && c.height < hMin) m.push(`${c.height} cm sotto ${hMin}`);
+  if (hMax != null && c.height != null && c.height > hMax) m.push(`${c.height} cm sopra ${hMax}`);
+  if (k.foot && c.foot && c.foot !== k.foot) m.push(`piede ${c.foot.toLowerCase()}`);
+  for (const { attr, min } of k.attrs ?? []) if (a[attr] != null && a[attr] < min) m.push(`${ATTR_ABBR[attr] ?? attr} ${a[attr]} sotto ${min}`);
+  if (k.cap?.fee != null && !c.loan && c.askingFee != null && c.askingFee > k.cap.fee) m.push(`prezzo ${eur(c.askingFee)} oltre ${eur(k.cap.fee)}`);
+  if (k.cap?.wage != null && c.askingWage != null && c.askingWage > k.cap.wage) m.push(`ingaggio ${eur(c.askingWage)} oltre ${eur(k.cap.wage)}`);
+  return m;
+}
+
+/** The identikit as lines of text: for the page, the copy to share and the prompt. */
+export function identikitLines(k = {}) {
+  const r = (x, unit = '') => (x?.[0] != null && x?.[1] != null ? `${x[0]}-${x[1]}${unit}` : x?.[0] != null ? `almeno ${x[0]}${unit}` : x?.[1] != null ? `fino a ${x[1]}${unit}` : '');
+  const base = [
+    k.fcRoles ? `ruolo in FC ${k.fcRoles}` : '', k.age ? `età ${r(k.age)}` : '', k.ovrMin != null ? `OVR almeno ${k.ovrMin}` : '',
+    k.potMin != null ? `potenziale almeno ${k.potMin}` : '', k.height ? `altezza ${r(k.height, ' cm')}` : '', k.foot ? `piede ${k.foot.toLowerCase()}` : '',
+  ].filter(Boolean);
+  const cap = k.cap ? [k.cap.fee != null ? `cartellino fino a ${eur(k.cap.fee)}` : '', k.cap.wage != null ? `ingaggio fino a ${eur(k.cap.wage)}/sett` : '', k.cap.years ? `${k.cap.years} anni` : ''].filter(Boolean) : [];
+  return [
+    base.length ? base.join(' · ') : '',
+    k.attrs?.length ? `Attributi indispensabili: ${k.attrs.map((x) => `${ATTR_ABBR[x.attr] ?? x.attr} ${x.min}+`).join(', ')}` : '',
+    k.playStyles?.length ? `PlayStyles graditi: ${k.playStyles.join(', ')}` : '',
+    cap.length ? `Tetto: ${cap.join(', ')}` : '',
+    k.notes ? `Note: ${k.notes}` : '',
+  ].filter(Boolean);
+}
+
 export function readRanking(input, candidates) {
   const label = String(input?.ricerca ?? '').trim();
   const slot = input?.ruolo_obiettivo;

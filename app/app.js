@@ -2,7 +2,7 @@
 // Data lives in the artifact's shared database (one artifact per group):
 //   careers/{careerId}, careers/{careerId}/players/{playerId}, careers/{careerId}/events/{eventId}
 import { createRules } from './rules/validators.js';
-import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, faceCheck, matchByName, namesMatch, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
+import { ATTR_ABBR, bestEleven, bestSlot, CANDIDATE_STATUS, faceCheck, IDENTIKIT_TOOL, identikitFor, identikitLines, identikitMisses, matchByName, namesMatch, readIdentikit, NOTEBOOK_TOOL, NOTE_KINDS, NOTE_WHEN, OUTCOME_IT, readNotebook, nextDivision, parsePlayStyles, seasonEnd, suggestedOutcome, PROPOSAL_TOOL, RANKING_TOOL, ROLE_SLOTS, SIGNING_KINDS, buildPrompt, candidateCost, candidateFit, candidateSlot, findTeam, fitFor, readProposal, readRanking, readStandings, squadByRole, zoneOf } from './dof.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1026,12 +1026,13 @@ function capText(cap) {
   return [cap.fee != null ? `cartellino ${money(cap.fee)}` : '', cap.wage != null ? `ingaggio ${money(cap.wage)}/sett` : '', cap.years ? `${cap.years} anni` : ''].filter(Boolean).join(' · ');
 }
 
-function candidateRow(x, ranked) {
+function candidateRow(x, ranked, kit = null) {
   const { fit, diff } = candidateFit(x, S.players);
   const sr = x.search;
+  const miss = kit ? identikitMisses(x, kit) : [];
   return `<tr data-act="cand" data-id="${esc(x.id)}" tabindex="0"${sr?.avoid ? ' style="opacity:.6"' : ''}>
     ${ranked ? `<td class="num"><b>${esc(sr?.rank ?? '')}°</b></td>` : ''}
-    <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}${sr?.avoid ? '<span class="tag">sconsigliato</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}${x.playStyles?.length ? ` · ${esc(x.playStyles.join(', '))}` : ''}</span>${ranked && sr?.why ? `<br><span class="note">${esc(sr.why)}</span>` : ''}</td>
+    <td><b>${esc(x.name)}</b>${R.isForeign(x) ? '<span class="tag">extra UK/IRL</span>' : ''}${x.loan ? '<span class="tag">prestito</span>' : ''}${sr?.avoid ? '<span class="tag">sconsigliato</span>' : ''}<br><span class="note">${esc([x.position, x.altPositions].filter(Boolean).join(', '))}${x.fromClub ? ` · ${esc(x.fromClub)}` : ''}${x.playStyles?.length ? ` · ${esc(x.playStyles.join(', '))}` : ''}</span>${ranked && sr?.why ? `<br><span class="note">${esc(sr.why)}</span>` : ''}${kit ? `<br><span class="${miss.length ? 'down' : 'up'}" style="font-size:13px">${miss.length ? `fuori identikit: ${esc(miss.join(', '))}` : 'identikit rispettato'}</span>` : ''}</td>
     <td class="num">${esc(x.age ?? '–')}</td>
     <td class="num">${esc(x.ovr ?? '–')}${x.potential ? ` / ${esc(x.potential)}` : ''}</td>
     <td class="num"><b>${fit.score ?? '–'}</b>${diff != null ? ` <span class="${diff > 0 ? 'up' : diff < 0 ? 'down' : ''}">${diff > 0 ? '+' : ''}${diff}</span>` : ''}</td>
@@ -1047,28 +1048,41 @@ function marketHTML() {
   const open = openCandidates();
   const searches = openSearches().map((s) => ({ s, list: open.filter((x) => x.search?.id === s.id).sort((a, b) => a.search.rank - b.search.rank) }));
   const loose = open.filter((x) => !x.search?.id || !searches.some((g) => g.s.id === x.search.id));
+  // Profiles not ranked yet that belong to an open identikit (same role) show under it.
+  for (const g of searches) g.arrived = g.list.length ? [] : loose.filter((x) => identikitFor(x, S.searches)?.id === g.s.id);
+  const loose2 = loose.filter((x) => !searches.some((g) => g.arrived.includes(x)));
   const roles = squadByRole(S.players);
   const mine = (slotId) => {
     const ps = roles.find((r) => r.slot.id === slotId)?.players.slice(0, 3) ?? [];
     return ps.length ? ps.map(({ p, fit }) => `${esc(surname(p.name))} ${fit.score ?? '–'}${fit.natural ? '' : '*'}`).join(', ') : 'nessuno per questo ruolo';
   };
-  const byRole = ROLE_SLOTS.map((slot) => ({ slot, list: loose.filter((x) => candidateSlot(x).id === slot.id) })).filter((g) => g.list.length);
+  const byRole = ROLE_SLOTS.map((slot) => ({ slot, list: loose2.filter((x) => candidateSlot(x).id === slot.id) })).filter((g) => g.list.length);
   const closed = S.searches.filter((s) => s.status === 'closed').slice(0, 10);
   const canAsk = loose.length && S.sample && !readOnly();
   return `<section class="sq" style="margin-top:clamp(28px,4vw,48px);padding-top:clamp(20px,3vw,32px)">
     <div class="row" style="justify-content:space-between;margin-bottom:8px">
       <div><h2 style="margin:0">Mercato</h2><p class="note" style="margin:4px 0 0">${esc(WINDOW_IT[c.window?.label] ?? c.window?.label ?? 'Finestra')} · budget residuo ${money(c.window?.budgetRemaining)}</p></div>
       <div class="row">
-        <button type="button" class="main" data-act="cand-import"${dis()}>Importa profili</button>
+        <button type="button" class="main" data-act="identikit-ask"${S.sample && !readOnly() ? '' : ' disabled'}>Chiedi un identikit</button>
+        <button type="button" data-act="cand-import"${dis()}>Importa profili</button>
         <button type="button" data-act="cand-new"${dis()}>Nuovo profilo</button>
         <button type="button" class="quiet" data-act="window-close"${dis()}>Chiudi la finestra</button>
       </div>
     </div>
-    ${searches.map(({ s, list }) => `<div style="margin-top:18px">
+    ${searches.map(({ s, list, arrived }) => `<div style="margin-top:18px">
         <div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(s.label)} <span class="note">${esc(SLOT_BY_ID_APP(s.slot)?.label ?? s.slot)}</span></h3>
-        <button type="button" class="quiet" data-act="search-close" data-id="${esc(s.id)}"${dis()}>Non preso nessuno: chiudi</button></div>
-        <p class="note" style="margin:2px 0 4px">In ordine di preferenza del DS. In rosa per il ruolo: ${mine(s.slot)}. Prendete il primo che riuscite e scrivete al DS solo l'esito.</p>
-        <div class="scroll"><table class="stack">${CAND_HEAD(true)}<tbody>${list.map((x) => candidateRow(x, true)).join('')}</tbody></table></div>
+        <button type="button" class="quiet" data-act="search-close" data-id="${esc(s.id)}"${dis()}>${list.length ? 'Non preso nessuno: chiudi' : 'Chiudi la ricerca'}</button></div>
+        ${s.identikit ? `<div class="card" style="margin:6px 0">
+          <p style="margin:0"><b>Identikit del DS</b> · ${esc(s.identikit.why)}</p>
+          <ul style="margin:4px 0 0;padding-inline-start:18px">${identikitLines(s.identikit).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>
+          <div class="row" style="margin-top:6px"><button type="button" class="quiet" data-act="identikit-copy" data-id="${esc(s.id)}">Copia l'identikit</button></div>
+        </div>` : ''}
+        ${list.length ? `<p class="note" style="margin:2px 0 4px">In ordine di preferenza del DS. In rosa per il ruolo: ${mine(s.slot)}. Prendete il primo che riuscite e scrivete al DS solo l'esito.</p>
+        <div class="scroll"><table class="stack">${CAND_HEAD(true)}<tbody>${list.map((x) => candidateRow(x, true, s.identikit)).join('')}</tbody></table></div>`
+        : arrived.length ? `<div class="row" style="justify-content:space-between;margin:6px 0 4px"><p class="note" style="margin:0">Profili arrivati (${arrived.length}). In rosa per il ruolo: ${mine(s.slot)}.</p>
+          <button type="button" class="main" data-act="cand-ask"${S.sample && !readOnly() ? '' : ' disabled'}>Chiedi al DS di ordinarli</button></div>
+          <div class="scroll"><table class="stack">${CAND_HEAD(false)}<tbody>${arrived.map((x) => candidateRow(x, false, s.identikit)).join('')}</tbody></table></div>`
+        : `<p class="note" style="margin:2px 0 4px">Ora cercate in FC 4-5 profili con questo identikit e importateli con "Importa profili" (anche dalle foto): finiscono qui sotto, e il DS li mette in ordine.</p>`}
       </div>`).join('')}
     ${byRole.length ? `<div style="margin-top:18px">
         <div class="row" style="justify-content:space-between"><h3 style="margin:0">Da ordinare</h3>
@@ -1076,7 +1090,7 @@ function marketHTML() {
         ${byRole.map(({ slot, list }) => `<p class="note" style="margin:10px 0 4px"><b>${esc(slot.label)}</b> ${slot.height[0]}-${slot.height[1]} cm · in rosa: ${mine(slot.id)}</p>
         <div class="scroll"><table class="stack">${CAND_HEAD(false)}<tbody>${list.map((x) => candidateRow(x, false)).join('')}</tbody></table></div>`).join('')}
       </div>` : ''}
-    ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessun profilo da valutare</h3><p>Quando avete i 4-5 profili per un ruolo, incollateli al DS in chat oppure importateli da CSV (anche preparato da ChatGPT dagli screenshot): il DS li mette in ordine di preferenza. Il fit per ruolo lo calcola l'app sugli attributi chiave del vostro 5-3-2 e lo confronta con chi è già in rosa.</p></div>` : ''}
+    ${!searches.length && !byRole.length ? `<div class="empty"><h3>Nessuna ricerca aperta</h3><p>Come funziona: 1) "Chiedi un identikit": il DS dice che giocatore serve e con quali requisiti cercarlo in FC; 2) cercate 4-5 profili e importateli (anche dalle foto); 3) il DS li mette in ordine; 4) comprate il primo che riuscite e premete "Preso" con le cifre finali: il DS scrive la motivazione e registra l'acquisto.</p></div>` : ''}
     <p class="note" style="margin-top:8px">Fit 0-99: media pesata degli attributi chiave del ruolo, meno una penalità per altezza fuori range e ruolo non naturale (*). Accanto, la differenza con il migliore in rosa per quel ruolo.</p>
     ${closed.length ? `<details><summary>Ricerche chiuse (${closed.length})</summary><ul class="log">${closed.map((s) => `<li><time>${s.closedAt ? fmtDate(s.closedAt) : ''}</time><div><b>${esc(s.label)}</b><p>${s.signed ? `preso ${esc(s.signed)}` : 'nessuno preso'}</p></div></li>`).join('')}</ul></details>` : ''}
   </section>`;
@@ -1091,6 +1105,7 @@ function candidateCard(x) {
   const sr = x.search;
   const isOpen = x.status === 'watch';
   openDialog(`${head(x.name, `${[x.position, x.altPositions].filter(Boolean).join(', ')} · ${x.age ?? '–'} anni · OVR ${x.ovr ?? '–'}${x.potential ? `/${x.potential}` : ''} · ${CANDIDATE_STATUS[x.status]}`)}
+    ${(() => { const k = (S.searches.find((s2) => s2.id === sr?.id) ?? identikitFor(x, S.searches))?.identikit; if (!k) return ''; const m = identikitMisses(x, k); return `<p style="margin:0" class="${m.length ? 'down' : 'up'}">${m.length ? `Fuori identikit: ${esc(m.join(', '))}` : 'Rispetta l\'identikit del DS'}</p>`; })()}
     ${sr ? `<fieldset><legend>Ricerca: ${esc(sr.label)}</legend>
       <p style="margin:0"><b>${esc(sr.rank)}ª scelta</b>${sr.avoid ? ' · sconsigliato' : ''}${capText(sr.cap) ? ` · tetto: ${esc(capText(sr.cap))}` : ''}</p>
       <p style="margin:0">${esc(sr.why ?? '')}</p></fieldset>` : ''}
@@ -1117,6 +1132,23 @@ function candidateCard(x) {
       ${isOpen ? `<button type="submit" class="main"${dis()}>Preso: registra l'acquisto</button>` : '<span></span>'}
     </div>`,
   () => (S.sample ? outcomeForm(x) : signFromCandidate(x)));
+}
+
+// Asking the DoF for an identikit: a role (or let it choose) and, if useful, a word on what is wanted.
+function identikitAskForm() {
+  openDialog(`${head('Chiedi un identikit', "Il DS definisce il giocatore che serve e i requisiti per cercarlo in FC. Poi cercate 4-5 profili e glieli mandate.")}
+    ${select('k-slot', 'Ruolo', [['', 'Decidi tu: il ruolo che ci serve di più'], ...ROLE_SLOTS.map((x) => [x.id, x.label])], '')}
+    <label for="k-note">Indicazioni (facoltative)<input id="k-note" autocomplete="off" placeholder="es. giovane da far crescere, meglio in prestito, budget basso"></label>
+    <div class="foot"><span></span><button type="submit" class="main"${S.sample && !readOnly() ? '' : ' disabled'}>Chiedi al DS</button></div>`,
+  () => {
+    const slot = SLOT_BY_ID_APP(val('k-slot'));
+    closeDialog();
+    sendToDof(`${slot ? `Ci serve un giocatore per ${slot.id} (${slot.label}).` : 'Quale ruolo ci serve di più in questa finestra?'} Definisci l'identikit${slot ? '' : ' per quel ruolo'} con cui cercarlo in FC.${val('k-note') ? ` Indicazioni: ${val('k-note')}.` : ''}`);
+  });
+}
+
+function identikitText(s) {
+  return [`${s.label} (${SLOT_BY_ID_APP(s.slot)?.label ?? s.slot})`, s.identikit.why, ...identikitLines(s.identikit).map((l) => `- ${l}`)].join('\n');
 }
 
 // The outcome of a search, as the group brings it: who, and the final figures agreed in FC. The DoF writes the
@@ -1295,6 +1327,29 @@ async function markSigned(name) {
 
 // classifica_candidati: the DoF's order of preference for a search. Every profile it would buy must be buyable now
 // (fixed rules and budget, at the cap or the asking price), or the ranking goes back with the problems.
+// The identikit opens a search; the profiles found in FC join it and the DoF's ranking completes it.
+async function saveIdentikitFromDof(input, kits = []) {
+  const r = readIdentikit(input);
+  if (r.error) return { esito: 'respinto', problema: r.error };
+  const k = r.identikit;
+  if (k.cap && (k.cap.fee != null || k.cap.wage != null)) {
+    // The cap must be affordable: a home-grown player of the identikit's age and OVR, bought at the cap.
+    const age = k.age?.[1] ?? k.age?.[0] ?? 25;
+    const res = R.validateSigning(clubState(), { player: { name: 'identikit', position: SLOT_BY_ID_APP(r.slot)?.positions?.[0] ?? 'CC', age, ovr: k.ovrMin ?? 60, nationality: 'ENG' }, fee: k.cap.fee ?? 0, wage: k.cap.wage ?? 0, years: k.cap.years ?? 3 });
+    const errors = res.violations.filter((v) => v.severity === 'error');
+    if (errors.length) return { esito: 'respinto', problemi_del_tetto: errors.map((v) => v.message), cosa_fare: 'Abbassa il tetto (cartellino o ingaggio) o cambia i requisiti, e rimanda l\'identikit.' };
+  }
+  const same = openSearches().find((s) => norm(s.label) === norm(r.label));
+  try {
+    if (same) await S.db.doc(`careers/${S.careerId}/searches/${same.id}`).update(clean({ slot: r.slot, identikit: k, updatedAt: Date.now() }));
+    else await S.db.collection(`careers/${S.careerId}/searches`).add(clean({ label: r.label, slot: r.slot, status: 'open', size: 0, identikit: k, window: S.career.window?.label, season: S.career.season?.number, by: S.uid, at: Date.now() }));
+  } catch (err) {
+    return { esito: 'non salvato', problema: errText(err) };
+  }
+  kits.push(r.label);
+  return { esito: same ? `identikit della ricerca "${r.label}" aggiornato` : `ricerca "${r.label}" aperta con l'identikit`, identikit: identikitLines(k) };
+}
+
 async function saveRankingFromDof(input) {
   const r = readRanking(input, S.candidates);
   if (r.error) return { esito: 'respinta', problema: r.error };
@@ -1314,19 +1369,25 @@ async function saveRankingFromDof(input) {
     };
   }
   const label = r.label;
+  let reuse = null;
   try {
+    // The search its identikit opened (same name, or the only identikit for the role not ranked yet), else a new one.
     // A profile in an older open search moves to this one; a search left empty closes.
-    const ref = await S.db.collection(`careers/${S.careerId}/searches`).add(clean({ label, slot: r.slot, status: 'open', size: rows.length, by: S.uid, at: Date.now() }));
+    const kitFree = openSearches().filter((s) => s.identikit && s.slot === r.slot && !S.candidates.some((c) => c.search?.id === s.id && c.status === 'watch'));
+    reuse = openSearches().find((s) => norm(s.label) === norm(label)) ?? (kitFree.length === 1 ? kitFree[0] : null);
+    const ref = reuse
+      ? (await S.db.doc(`careers/${S.careerId}/searches/${reuse.id}`).update({ size: rows.length, rankedAt: Date.now() }), { id: reuse.id })
+      : await S.db.collection(`careers/${S.careerId}/searches`).add(clean({ label, slot: r.slot, status: 'open', size: rows.length, by: S.uid, at: Date.now() }));
     for (const { e, x } of rows) {
       const search = { id: ref.id, label, rank: e.rank, why: e.why, avoid: e.avoid, cap: e.cap };
       const { id, ...data } = x;
       if (e.existing) await S.db.doc(`careers/${S.careerId}/candidates/${e.existing.id}`).update(clean({ ...data, search, updatedAt: Date.now() }));
       else await S.db.collection(`careers/${S.careerId}/candidates`).add(clean({ ...data, search, status: 'watch', window: S.career.window?.label, season: S.career.season?.number, at: Date.now(), by: S.uid }));
     }
-    const moved = new Set(rows.map((w) => w.e.existing?.search?.id).filter(Boolean));
+    const moved = new Set(rows.map((w) => w.e.existing?.search?.id).filter((id) => id && id !== ref.id));
     for (const sid of moved) {
       const left = S.candidates.filter((c) => c.search?.id === sid && c.status === 'watch' && !rows.some((w) => w.e.existing?.id === c.id));
-      if (!left.length) await S.db.doc(`careers/${S.careerId}/searches/${sid}`).update({ status: 'closed', signed: null, closedAt: Date.now() });
+      if (!left.length && !S.searches.find((x) => x.id === sid)?.identikit) await S.db.doc(`careers/${S.careerId}/searches/${sid}`).update({ status: 'closed', signed: null, closedAt: Date.now() });
     }
   } catch (err) {
     return { esito: 'non salvata', problema: errText(err) };
@@ -1335,11 +1396,14 @@ async function saveRankingFromDof(input) {
     esito: `ricerca "${label}" salvata con ${rows.length} profili`,
     ordine: rows.map(({ e, x, warnings }) => {
       const { fit, best, diff } = candidateFit(x, S.players);
+      const kit = (reuse ?? null)?.identikit;
+      const miss = kit ? identikitMisses(x, kit) : [];
       return {
         posizione: e.rank, nome: x.name, fit: fit.score, attributi_chiave_noti: `${Math.round(fit.coverage * 100)}%`,
         migliore_in_rosa: best ? `${best.p.name} ${best.fit.score ?? '?'}` : 'nessuno', differenza: diff,
         costo_sul_budget: money(R.operationCost({ fee: x.loan ? 0 : e.cap.fee ?? x.askingFee ?? 0, wage: e.cap.wage ?? x.askingWage ?? 0 })),
         ...(e.avoid ? { sconsigliato: true } : {}),
+        ...(miss.length ? { fuori_identikit: miss } : {}),
         ...(warnings.length ? { indicazioni_da_motivare_all_acquisto: warnings.map((v) => v.message) } : {}),
       };
     }),
@@ -1723,7 +1787,7 @@ const BACKUP_LABEL = { players: 'giocatori', events: 'decisioni', chat: 'messagg
 // ---------- the DoF: chat and proposals ----------
 
 const QUICK = {
-  mercato: "Metti in ordine di preferenza i profili da ordinare, una ricerca per ruolo con classifica_candidati: confrontali con chi abbiamo (fit, fisico, età, costo sul budget), dai un tetto dove serve e segna chi sconsigli.",
+  mercato: "Metti in ordine di preferenza i profili da ordinare, una ricerca per ruolo con classifica_candidati (se c'è un identikit, con lo stesso nome della ricerca): confrontali con chi abbiamo e con l'identikit (fit, fisico, età, costo sul budget), dai un tetto dove serve e segna chi sconsigli.",
   analisi: "Fai l'analisi di inizio finestra, breve e operativa: lacune per ruolo rispetto al nostro modulo (tenendo conto della classifica, se c'è), chi cederesti e perché, i contratti da rinnovare o da lasciare scadere, i profili da cercare (ruolo, età, caratteristiche chiave, fascia di prezzo e di ingaggio) e come divideresti il budget per ruolo.",
   bilancio: "Fai il bilancio della stagione fin qui partendo dall'ultima classifica: risultato rispetto alle attese, attacco e difesa rispetto al campionato e chi ha inciso, e cosa cambia per mercato, rinnovi e cessioni.",
 };
@@ -1769,7 +1833,7 @@ const dofText = (t) => esc(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
 
 function msgsHTML() {
   const list = S.chat.map((m) => (m.role === 'assistant'
-    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.registered?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Registrato</span>: ${m.registered.map((x) => `${esc(x.name)} (${esc(KIND[x.kind] ?? x.kind)})`).join(', ')}. Si annulla da Decisioni.</p>` : ''}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
+    ? `<div class="msg ds"><small>DS</small>${dofText(m.text)}${m.identikits?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Identikit</span>: ${m.identikits.map(esc).join(', ')}. Lo trovate in Mercato: cercate i profili in FC e importateli.</p>` : ''}${m.registered?.length ? `<p class="note" style="margin:6px 0 0"><span class="up">Registrato</span>: ${m.registered.map((x) => `${esc(x.name)} (${esc(KIND[x.kind] ?? x.kind)})`).join(', ')}. Si annulla da Decisioni.</p>` : ''}${m.notes?.length ? `<p class="note" style="margin:6px 0 0">Taccuino: ${m.notes.map((x) => (x.op === 'add' ? `annotato #${x.n} ${esc(x.text)}` : `chiusa #${x.n} (${esc(x.outcome)})`)).join(' · ')}</p>` : ''}</div>`
     : `<div class="msg user"><small>${esc(nameOf(m.by))}</small>${esc(m.text)}</div>`));
   if (S.dof.pendingText) list.push(`<div class="msg user"><small>tu</small>${esc(S.dof.pendingText)}</div>`);
   if (S.dof.busy) list.push(`<div class="msg ds"><small>DS</small>${S.dof.streaming ? dofText(S.dof.streaming) : '<span class="note">Sta pensando…</span>'}</div>`);
@@ -1905,7 +1969,7 @@ async function sendToDof(text, { shown } = {}) {
   if (!text || S.dof.busy || !S.sample || readOnly() || !S.career) return;
   const careerId = S.careerId;
   const history = S.chat.slice(-20).map((m) => ({ role: m.role, text: m.text, author: m.role === 'user' ? (m.by === S.uid ? S.myName : S.names[m.by]) || 'Allenatore' : 'DS' }));
-  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, seasons: S.seasons, notes: S.notes, history, message: { text, author: S.myName || 'Allenatore' } });
+  const prompt = buildPrompt({ R, career: S.career, players: S.players, events: S.events, reports: S.reports, candidates: S.candidates, seasons: S.seasons, notes: S.notes, searches: S.searches, history, message: { text, author: S.myName || 'Allenatore' } });
   S.dof.busy = true;
   S.dof.streaming = '';
   S.dof.pendingText = display;
@@ -1915,12 +1979,14 @@ async function sendToDof(text, { shown } = {}) {
   const created = [];
   const noted = [];
   const done = [];
+  const kits = [];
   try {
     await S.db.collection(`careers/${careerId}/chat`).add({ role: 'user', text: display, by: S.uid, at: Date.now() });
     S.dof.pendingText = '';
     const out = await S.sample(prompt, {
       tools: [
         { ...PROPOSAL_TOOL, execute: (input) => proposeFromDof(input, created, done) },
+        { ...IDENTIKIT_TOOL, execute: (input) => saveIdentikitFromDof(input, kits) },
         { ...RANKING_TOOL, execute: (input) => saveRankingFromDof(input) },
         { ...NOTEBOOK_TOOL, execute: (input) => saveNotebook(input, noted) },
       ],
@@ -1931,7 +1997,7 @@ async function sendToDof(text, { shown } = {}) {
     });
     const answer = (out?.text ?? '').trim() || (done.length ? 'Ho registrato l\'operazione.' : created.length ? 'Ho preparato la proposta: confermala qui sopra.' : '');
     if (answer && S.careerId === careerId) {
-      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, notes: noted, registered: done, at: Date.now() }));
+      await S.db.collection(`careers/${careerId}/chat`).add(clean({ role: 'assistant', text: answer + (out?.truncated ? '\n\n(risposta interrotta: chiedimi di continuare)' : ''), askedBy: S.uid, proposals: created, notes: noted, registered: done, identikits: kits, at: Date.now() }));
     }
   } catch (e) {
     if (e?.name === 'AbortError' || S.dof.abort?.signal.aborted) toast('Risposta del DS interrotta.');
@@ -2383,6 +2449,8 @@ const ACTIONS = {
   'cand-new': () => candidateForm(),
   'cand-import': () => candidateImportForm(),
   'cand-ask': () => sendToDof(QUICK.mercato),
+  'identikit-ask': () => S.career && identikitAskForm(),
+  'identikit-copy': (b) => { const s = S.searches.find((x) => x.id === b.dataset.id); if (s?.identikit) copyText(identikitText(s), 'Identikit copiato: incollalo nel gruppo.'); },
   cand: (b) => { const x = candidate(b.dataset.id); if (x) candidateCard(x); },
   'cand-edit': (b) => { const x = candidate(b.dataset.id); if (x) candidateForm(x); },
   'search-close': async (b) => {

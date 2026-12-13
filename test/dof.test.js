@@ -342,3 +342,43 @@ describe('reading photos of FC screens', () => {
     assert.equal(matchByName(squad, 'Tom Verdi')?.name, 'T. Verdi');
   });
 });
+
+describe('identikit', () => {
+  const { readIdentikit, identikitMisses, identikitLines, identikitFor } = dof;
+  const input = {
+    ricerca: 'Regista alto', ruolo_obiettivo: 'DC-C', perche: 'il centrale titolare ha PasC 54',
+    ruoli_fc: 'DC', eta_min: 21, eta_max: 28, ovr_min: 66, altezza_min: 188, piede: 'Indifferente',
+    attributi_minimi: [{ attributo: 'PasC', minimo: 68 }, { attributo: 'Forza', minimo: 72 }],
+    playstyles: ['Anticipo'], cartellino_max: 400000, ingaggio_max: 3500, anni: 3,
+  };
+  test('the tool input becomes an identikit, attributes by abbreviation or name', () => {
+    const r = readIdentikit(input);
+    assert.equal(r.slot, 'DC-C');
+    assert.deepEqual(r.identikit.attrs, [{ attr: 'Passaggio corto', min: 68 }, { attr: 'Forza', min: 72 }]);
+    assert.deepEqual(r.identikit.age, [21, 28]);
+    assert.equal(r.identikit.foot, undefined);
+    assert.deepEqual(r.identikit.cap, { fee: 400000, wage: 3500, years: 3 });
+  });
+  test('unknown attributes and roles are sent back', () => {
+    assert.match(readIdentikit({ ...input, attributi_minimi: [{ attributo: 'Carisma', minimo: 70 }] }).error, /Carisma/);
+    assert.match(readIdentikit({ ...input, ruolo_obiettivo: 'TQ' }).error, /sconosciuto/);
+    assert.match(readIdentikit({ ...input, perche: '' }).error, /perché/);
+  });
+  test('a profile is measured against it; unknown data does not count', () => {
+    const k = readIdentikit(input).identikit;
+    const fits = { age: 25, ovr: 68, height: 190, attributes: { 'Passaggio corto': 70, Forza: 75 }, askingFee: 300000, askingWage: 3000 };
+    assert.deepEqual(identikitMisses(fits, k), []);
+    assert.deepEqual(identikitMisses({ age: 30, ovr: 64, height: 185, attributes: { 'Passaggio corto': 60 }, askingFee: 500000 }, k),
+      ['età 30 sopra 28', 'OVR 64 sotto 66', '185 cm sotto 188', 'PasC 60 sotto 68', 'prezzo €500.000 oltre €400.000']);
+    assert.deepEqual(identikitMisses({ name: 'Only a name' }, k), []);
+  });
+  test('it reads as text, and loose profiles of its role join it', () => {
+    const k = readIdentikit(input).identikit;
+    const lines = identikitLines(k);
+    assert.match(lines[0], /ruolo in FC DC · età 21-28 · OVR almeno 66 · altezza almeno 188 cm/);
+    assert.match(lines.join('\n'), /PasC 68\+, For 72\+/);
+    const searches = [{ id: 's1', status: 'open', slot: 'DC-C', identikit: k }];
+    assert.equal(identikitFor({ slot: 'DC-C' }, searches)?.id, 's1');
+    assert.equal(identikitFor({ slot: 'ATT-D' }, searches), null);
+  });
+});
